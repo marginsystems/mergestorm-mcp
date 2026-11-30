@@ -18,11 +18,10 @@ import { chatTaskNote, trackInChat } from "./chat-task.js";
 
 export type ReviewWaitPrOptions = {
   pollIntervalMs?: number;
-  /** Exact pass on the head (#2027). */
   pass?: number;
-  /** Only a pass later than this one on the head; fixed for the whole wait (#2027). */
   afterPass?: number;
   chatId?: string;
+  signal?: AbortSignal;
 };
 
 export async function reviewWaitPr(
@@ -41,6 +40,8 @@ export async function reviewWaitPr(
       afterSha,
       pass: opts.pass,
       afterPass: opts.afterPass,
+      chatId: opts.chatId,
+      signal: opts.signal,
     });
   }
   try {
@@ -55,6 +56,8 @@ export async function reviewWaitPr(
         pass: opts.pass,
         afterPass: opts.afterPass,
         intervalMs: opts.pollIntervalMs,
+        chatId: opts.chatId,
+        signal: opts.signal,
       },
     );
     return payloadFromPrReview(

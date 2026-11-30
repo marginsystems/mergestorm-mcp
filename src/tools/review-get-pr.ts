@@ -77,6 +77,8 @@ export type ReviewGetPrOptions = {
   afterSha?: string;
   pass?: number;
   afterPass?: number;
+  chatId?: string;
+  signal?: AbortSignal;
 };
 
 export async function reviewGetPr(
@@ -93,7 +95,7 @@ export async function reviewGetPr(
       target.repo,
       target.prNumber,
       cfg,
-      { afterSha: opts.afterSha, pass: opts.pass, afterPass: opts.afterPass },
+      { afterSha: opts.afterSha, pass: opts.pass, afterPass: opts.afterPass, chatId: opts.chatId, signal: opts.signal },
     );
     return payloadFromPrReview(
       target.owner,

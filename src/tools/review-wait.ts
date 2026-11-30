@@ -12,6 +12,7 @@ import type { ToolPayload } from "./types.js";
 
 export type ReviewWaitOptions = {
   pollIntervalMs?: number;
+  signal?: AbortSignal;
 };
 
 export async function reviewWait(
@@ -25,11 +26,12 @@ export async function reviewWait(
   if (!id) {
     throw new CommandError("job_id is required", 2, "usage");
   }
-  if (timeout_s === 0) return reviewGet(id, resolved);
+  if (timeout_s === 0) return reviewGet(id, resolved, { signal: opts.signal });
   try {
     const row = await pollReview(resolved, id, {
       timeoutMs: waitTimeoutMs(timeout_s),
       intervalMs: opts.pollIntervalMs,
+      signal: opts.signal,
     });
     return payloadFromRow(row, { jobId: id });
   } catch (err) {

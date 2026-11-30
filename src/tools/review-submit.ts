@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { relative, resolve, sep } from "node:path";
 import {
   CommandError,
   REVIEW_THREAD_SLUG_RE,
@@ -18,6 +16,7 @@ import {
   type ReviewJobRow,
 } from "mergestorm/client";
 import { payloadFromRateLimit, payloadFromRow } from "./envelope.js";
+import { assertInsideSandbox, mcpSandboxRoot } from "./sandbox.js";
 import type { ToolPayload } from "./types.js";
 
 /** Hard maximum for an explicitly requested MCP poll slice. */
@@ -29,15 +28,6 @@ export const MCP_WAIT_CEILING_S = 300;
  * slice. The skill loops until the review finishes.
  */
 export const MCP_PR_WAIT_DEFAULT_S = 45;
-
-/**
- * Host-configured root that agent-chosen `context_files` may not escape.
- * The `cwd` tool argument is agent-controlled, so it cannot serve as the
- * sandbox root; default to the MCP server's own working directory.
- */
-function mcpSandboxRoot(): string {
-  return process.env.MERGESTORM_SANDBOX_ROOT?.trim() || process.cwd();
-}
 
 export type ReviewSubmitInput = {
   cwd?: string;
@@ -73,7 +63,11 @@ export function waitTimeoutMs(
 async function resolveInput(input: ReviewSubmitInput): Promise<ReviewInput | null> {
   const cwd = input.cwd ?? process.cwd();
   const head = input.head?.trim() || "HEAD";
+  const sandboxRoot = mcpSandboxRoot();
   if (input.diff?.trim()) {
+    if (input.cwd !== undefined || !input.base?.trim()) {
+      await assertInsideSandbox(cwd, sandboxRoot);
+    }
     const branch = "local";
     const thread =
       input.thread?.trim() ||
@@ -96,20 +90,7 @@ async function resolveInput(input: ReviewSubmitInput): Promise<ReviewInput | nul
     };
   }
 
-  const sandboxRoot = mcpSandboxRoot();
-  try {
-    const [sandboxReal, cwdReal] = await Promise.all([
-      realpath(resolve(sandboxRoot)),
-      realpath(resolve(cwd)),
-    ]);
-    const relToSandbox = relative(sandboxReal, cwdReal);
-    if (relToSandbox === ".." || relToSandbox.startsWith(`..${sep}`)) {
-      throw new CommandError("cwd must be inside the configured sandbox root", 2, "usage");
-    }
-  } catch (err) {
-    if (err instanceof CommandError) throw err;
-    throw new CommandError("cwd must be inside the configured sandbox root", 2, "usage");
-  }
+  await assertInsideSandbox(cwd, sandboxRoot);
   const base = input.base?.trim() || discoverTrunk(cwd);
   return collectReviewInput(base, head, cwd, sandboxRoot);
 }

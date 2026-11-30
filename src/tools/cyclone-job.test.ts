@@ -99,3 +99,18 @@ test("reading a job names its state, outcome, pushed commit and detail", async (
   assert.equal(payload.summary, "Cyclone fix_ci on acme/app#4: pushed (conflicts_resolved_instead). pushed cccccccccc. Cyclone resolved the conflict instead.");
   assert.equal(cycloneJobSummary({ owner: "acme", repo: "todo", state: "queued", task: "build" }), "Cyclone build on acme/todo: queued");
 });
+
+test("cycloneJob caps runtime wait at maxWaitS and forwards signal to abort an in-flight request", async () => {
+  const clock = fakeClock();
+  stubJobStates([{ dispatch_id: JOB, owner: "acme", repo: "app", state: "queued" }]);
+  await cycloneJob(JOB, cfg, 100, { pollMs: 5_000, maxWaitS: 45, ...clock });
+  assert.equal(clock.now(), 45_000);
+
+  const controller = new AbortController();
+  globalThis.fetch = ((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+  })) as typeof fetch;
+  const pending = cycloneJob(JOB, cfg, 45, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+});

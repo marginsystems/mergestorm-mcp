@@ -4,7 +4,15 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { MCP_HOSTED_SERVER_INSTRUCTIONS, MCP_HOSTED_TOOL_NAMES, MCP_SERVER_INSTRUCTIONS, handleHostedMcpRequest } from "./hosted.js";
+import {
+  MCP_ALL_HOSTED_TOOL_NAMES,
+  MCP_HOSTED_SERVER_INSTRUCTIONS,
+  MCP_HOSTED_TOOL_NAMES,
+  MCP_SERVER_INSTRUCTIONS,
+  MCP_TOOLS_HEADER,
+  handleHostedMcpRequest,
+  resolveHostedToolGroups,
+} from "./hosted.js";
 import { MCP_TOOL_NAMES, MCP_WORKSPACE_TOOL_NAMES } from "./server.js";
 
 const CALLER_KEY = "msk_live_caller_aaaaaaaaaaaaaaaaaaaa";
@@ -106,14 +114,16 @@ test("hosted endpoint sends instructions for an agent with no checkout and no mg
   assert.equal(instructions, MCP_HOSTED_SERVER_INSTRUCTIONS);
   assert.notEqual(instructions, MCP_SERVER_INSTRUCTIONS);
   for (const kept of [
-    /A stack is done only when it is landed, or when the human takes it back/,
-    /The stack is landed only when its land PR \(head mg-stack-<n>\) merges into main/,
+    /A stack is done only when watch\.done is true \(landed, or the human takes it back\)/,
+    /Layer PRs merge into mg-stack-<n>, not the land target; only watch\.done with reason landed confirms landing/,
     /While watch\.done is false, call stack_wait with watch\.next\.args/,
-    /attention means a layer needs a fix/,
-    /in_progress means Vortex or Cyclone is still working on it/,
-    /A pending land gate \(landGatePending\) is a wait, not attention/,
-    /Dismiss a finding only after you checked it against the PR's live head/,
-    /A finding a human must decide \(Decision required, policy fork, needs a human\) stays open/,
+    /attention names a layer needing action/,
+    /in_progress with busy\[\], actAfter "agents_idle", or landGatePending means wait/,
+    /Never retarget Mergestorm-owned bases \(mg-stack-<n>, mg-park-\*\)/,
+    /Dismiss only findings verified wrong or not actionable at the live head with review_dismiss/,
+    /Leave Decision required \/ human-decision findings open/,
+    /mergestorm-loop: dismiss/,
+    /mergestorm:\/\/docs\/stack-watch/,
   ]) assert.match(instructions ?? "", kept);
   for (const dropped of [/\bmg\b(?!-)/, /MS-WATCH/, /background/, /checkout/, /patch/, /push/]) assert.doesNotMatch(instructions ?? "", dropped);
 });
@@ -136,4 +146,121 @@ test("hosted tool descriptions are short, say what comes back, and carry no loca
   const timeout = (name: string) => (byName.get(name)!.inputSchema.properties as Record<string, { maximum?: number }>).timeout_s;
   assert.equal(timeout("stack_wait")?.maximum, 45);
   assert.equal(timeout("review_wait_pr")?.maximum, 45);
+  assert.equal(timeout("cyclone_job")?.maximum, 45);
+  assert.match(byName.get("cyclone_job")!.description!, /max 45s|45/);
+  assert.doesNotMatch(byName.get("cyclone_job")!.description!, /100/);
+  const invalid = await client.callTool({ name: "cyclone_job", arguments: { dispatch_id: "7b2e0000-0000-4000-8000-000000000002", timeout_s: 100 } });
+  assert.equal(invalid.isError, true);
+});
+
+test("hosted endpoint supports opt-in memory and web tool groups via query, header, or chatId", async (t) => {
+  const api = await fakeApi(t);
+  const connectWith = async (url: string, headers?: Record<string, string>, chatId?: string) => {
+    const transport = new StreamableHTTPClientTransport(new URL(url), {
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        if (headers) {
+          for (const [k, v] of Object.entries(headers)) request.headers.set(k, v);
+        }
+        return handleHostedMcpRequest(request, {
+          apiKey: CALLER_KEY,
+          apiBase: api.base,
+          chatId,
+          includeTools: resolveHostedToolGroups(request),
+        });
+      },
+    });
+    const client = new Client({ name: "hosted-opt-in", version: "0.0.0" });
+    await client.connect(transport);
+    t.after(() => client.close());
+    return client;
+  };
+
+  const allByQuery = await connectWith("https://mcp.test/api/v1/mcp?tools=all");
+  assert.deepEqual(
+    (await allByQuery.listTools()).tools.map((tool) => tool.name).sort(),
+    [...MCP_ALL_HOSTED_TOOL_NAMES].sort(),
+  );
+
+  const webByHeader = await connectWith("https://mcp.test/api/v1/mcp", { [MCP_TOOLS_HEADER]: "web" });
+  const webNames = new Set((await webByHeader.listTools()).tools.map((tool) => tool.name));
+  assert.ok(webNames.has("web_search"));
+  assert.ok(webNames.has("read_web_page"));
+  assert.ok(!webNames.has("remember"));
+
+  const breezeChat = await connectWith("https://mcp.test/api/v1/mcp", undefined, "6a1f0000-0000-4000-8000-000000000001");
+  assert.deepEqual(
+    (await breezeChat.listTools()).tools.map((tool) => tool.name).sort(),
+    [...MCP_ALL_HOSTED_TOOL_NAMES].sort(),
+  );
+});
+
+test("hosted attention tool result guides a client without MCP resource support", async (t) => {
+  const headSha = "a".repeat(40);
+  const stackServer = createServer((request: IncomingMessage, response) => {
+    response.setHeader("Content-Type", "application/json");
+    if (request.url?.includes("/queue")) {
+      response.end(JSON.stringify({ entries: [] }));
+      return;
+    }
+    response.end(JSON.stringify({
+      stacks: [{
+        id: "stack-1",
+        owner: "acme",
+        repo: "widgets",
+        trunkBranch: "main",
+        landTarget: "main",
+        archivedAt: null,
+        layers: [{
+          branch: "feat/fix",
+          parentBranch: "main",
+          prNumber: 42,
+          position: 0,
+          state: "clean",
+          openedAt: null,
+          mergedAt: null,
+          closedAt: null,
+          additions: 10,
+          deletions: 2,
+          openAdditions: 10,
+          openDeletions: 2,
+          title: "Fix",
+          htmlUrl: "https://github.com/acme/widgets/pull/42",
+          ciStatus: "failure",
+          reviewStatus: "approved",
+          vortexStatus: "all_clear",
+          cycloneStatus: null,
+          checks: { total: 1, success: 0, pending: 0, failure: 1, failingName: "unit-tests" },
+          conflictDetail: null,
+          lastRestackedSha: null,
+          mergeable: true,
+          mergeableState: "clean",
+          headSha,
+          mergeableHeadSha: headSha,
+        }],
+      }],
+    }));
+  });
+  await new Promise<void>((resolve) => stackServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => stackServer.close(() => resolve())));
+  const apiBase = `http://127.0.0.1:${(stackServer.address() as AddressInfo).port}`;
+
+  const client = await inProcessClient(apiBase, CALLER_KEY);
+  t.after(() => client.close());
+
+  const result = await client.callTool({ name: "stack_wait", arguments: { stack_id: "stack-1", timeout_s: 0 } });
+  assert.notEqual(result.isError, true);
+  const data = result.structuredContent as {
+    status: string;
+    repair: { kind: string; next_action: string };
+    watch: { done: boolean; message: string };
+  };
+  assert.equal(data.status, "attention");
+  assert.equal(data.repair.kind, "ci_failure");
+  assert.match(data.repair.next_action, /cyclone_start.*fix_ci.*unit-tests.*#42.*cyclone_job/);
+  assert.equal(data.watch.done, false);
+  assert.match(data.watch.message, /After the blocker is handled, call stack_wait/);
+  const text = (result.content as { type: string; text: string }[])[0]!.text;
+  assert.match(text, /Next: Call cyclone_start with task "fix_ci"/);
+  for (const local of [/git /, /push/, /\bmg\b/]) assert.doesNotMatch(text, local);
 });

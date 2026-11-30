@@ -14,7 +14,7 @@ export type ReviewDismissInput = {
   repo: string;
   pr_number: number;
   head_sha: string;
-  review_id: number;
+  review_id?: number;
   finding_ids?: string[];
   scope?: "findings" | "review";
   reason?: string;
@@ -67,7 +67,7 @@ export async function reviewDismiss(input: ReviewDismissInput, cfg?: Config): Pr
     repo: input.repo,
     prNumber: input.pr_number,
     headSha: input.head_sha,
-    reviewId: input.review_id,
+    ...(input.review_id !== undefined ? { reviewId: input.review_id } : {}),
     ...(input.scope ? { scope: input.scope } : {}),
     ...(input.finding_ids ? { findingIds: input.finding_ids } : {}),
     ...(input.reason !== undefined ? { reason: input.reason } : {}),

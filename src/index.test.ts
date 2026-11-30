@@ -11,7 +11,7 @@ import { describe,test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { MCP_SERVER_ICONS } from "./brand-icons.js";
-import { MCP_TOOL_NAMES } from "./server.js";
+import { MCP_ALL_TOOL_NAMES, MCP_TOOL_NAMES } from "./server.js";
 
 describe("stdio", { concurrency: false }, () => {
   function structuredData(result: Record<string, unknown>): Record<string, unknown> {
@@ -19,7 +19,10 @@ describe("stdio", { concurrency: false }, () => {
     return result.structuredContent as Record<string, unknown>;
   }
 
-  async function connectStdioClient(apiUrl: string): Promise<Client> {
+  async function connectStdioClient(
+    apiUrl: string,
+    opts?: { extraArgs?: string[]; extraEnv?: Record<string, string> },
+  ): Promise<Client> {
     const tsxCli = path.join(
       path.dirname(createRequire(import.meta.url).resolve("tsx/package.json")),
       "dist/cli.mjs",
@@ -27,12 +30,13 @@ describe("stdio", { concurrency: false }, () => {
     const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [tsxCli, entry],
+      args: [tsxCli, entry, ...(opts?.extraArgs ?? [])],
       cwd: fileURLToPath(new URL("..", import.meta.url)),
       env: {
         ...getDefaultEnvironment(),
         MERGESTORM_API_KEY: "msk_test_stdio_smoke",
         MERGESTORM_API_URL: apiUrl,
+        ...(opts?.extraEnv ?? {}),
       },
     });
     const client = new Client({ name: "mergestorm-mcp-test", version: "0.0.0" });
@@ -59,20 +63,22 @@ describe("stdio", { concurrency: false }, () => {
       assert.deepEqual(serverInfo?.icons, MCP_SERVER_ICONS);
       assert.match(client.getInstructions() ?? "", /mergestorm-loop: dismiss/);
       assert.match(client.getInstructions() ?? "", /smallest correct patch/);
-      assert.match(client.getInstructions() ?? "", /waiting with nonempty issues\[\] is not idle/);
-      assert.match(client.getInstructions() ?? "", /never merge or rebase onto mg-park-\*/);
-      assert.match(client.getInstructions() ?? "", /Attention is not a mutation/);
+      assert.match(client.getInstructions() ?? "", /Never merge or rebase onto mg-park-\*/);
       assert.match(client.getInstructions() ?? "", /mg-stack-<n>/);
       assert.match(client.getInstructions() ?? "", /Never retarget a stack PR's GitHub base/);
-      assert.match(client.getInstructions() ?? "", /Do not patch a bounced PR while Cyclone or Vortex is still working on it/);
-      assert.match(client.getInstructions() ?? "", /in_progress with a nonempty busy\[\] means wait/);
-      assert.match(client.getInstructions() ?? "", /autoEnqueueSettle/);
+      assert.match(client.getInstructions() ?? "", /in_progress with busy\[\] or actAfter "agents_idle" means Vortex or Cyclone is working on that PR: wait/);
+      assert.match(client.getInstructions() ?? "", /mergestorm:\/\/docs\/stack-watch/);
+      const resources = await client.listResources(undefined, { timeout: 10_000 });
+      assert.deepEqual(
+        resources.resources.map((resource) => resource.uri).sort(),
+        ["mergestorm://docs/pr-loop", "mergestorm://docs/stack-bases", "mergestorm://docs/stack-watch"],
+      );
       const listed = await client.listTools(undefined, { timeout: 10_000 });
       assert.deepEqual(
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 37);
+      assert.equal(listed.tools.length, 30);
       for (const tool of listed.tools) assert.equal(tool.annotations?.title, tool.title, tool.name);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};
@@ -81,7 +87,6 @@ describe("stdio", { concurrency: false }, () => {
       for (const name of [
         "whoami", "credits", "review_list", "review_wait", "review_wait_pr", "stack_list",
         "stack_status", "stack_wait", "queue_status", "settings_get", "stack_publish_status", "repo_settings_get", "cyclone_job", "issue_review_wait",
-        "list_memories", "search_memory", "get_memory_mode", "web_search", "read_web_page",
       ]) {
         assert.deepEqual(annotations[name], { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, name);
       }
@@ -94,11 +99,7 @@ describe("stdio", { concurrency: false }, () => {
       }
       assert.deepEqual(annotations.review_start_pr, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
       assert.deepEqual(annotations.surge_setup, { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
-      for (const name of ["stack_set", "review_dismiss", "stack_publish", "review_stop_pr", "stack_enqueue"]) {
-        assert.deepEqual(annotations[name], { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }, name);
-      }
-      assert.deepEqual(annotations.remember, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
-      for (const name of ["update_memory", "forget_memory", "set_memory_mode"]) {
+      for (const name of ["stack_set", "stack_recover", "queue_cancel", "review_dismiss", "stack_publish", "review_stop_pr", "stack_enqueue"]) {
         assert.deepEqual(annotations[name], { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }, name);
       }
       assert.deepEqual(annotations.settings_set, {
@@ -108,12 +109,12 @@ describe("stdio", { concurrency: false }, () => {
         assert.doesNotMatch(tool.description ?? "", /This tool is read-only/, tool.name);
       }
       const reviewWait = listed.tools.find((tool) => tool.name === "review_wait");
-      assert.match(reviewWait?.description ?? "", /^Read one local Mergestorm review job by the job_id/);
+      assert.match(reviewWait?.description ?? "", /^Read a local review job by job_id/);
       assert.equal((reviewWait?.inputSchema.properties?.timeout_s as { minimum?: number }).minimum, 0);
       const reviewWaitPr = listed.tools.find((tool) => tool.name === "review_wait_pr");
-      assert.match(reviewWaitPr?.description ?? "", /^Read the Vortex pass on a GitHub PR/);
-      assert.match(reviewWaitPr?.description ?? "", /never replace it with the pass of an in-progress envelope, and omit after_pass for a head you hold no envelope for/);
-      assert.match(reviewWaitPr?.description ?? "", /With timeout_s: 0, a pass that does not exist yet returns not_found, so after a push use a positive timeout/);
+      assert.match(reviewWaitPr?.description ?? "", /Vortex pass/);
+      assert.match(reviewWaitPr?.description ?? "", /after_pass only for a newer pass on the same head/);
+      assert.match(reviewWaitPr?.description ?? "", /0 reads once, returns not_found if absent/);
       assert.equal((reviewWaitPr?.inputSchema.properties?.timeout_s as { minimum?: number }).minimum, 0);
       const stackAdopt = listed.tools.find((tool) => tool.name === "stack_adopt");
       assert.ok(stackAdopt);
@@ -124,8 +125,6 @@ describe("stdio", { concurrency: false }, () => {
       );
       const stackSet = listed.tools.find((tool) => tool.name === "stack_set");
       assert.ok(stackSet);
-      // Only the id is required: any subset of auto_land / auto_review /
-      // auto_patch is valid, and the handler rejects an empty subset.
       assert.deepEqual(stackSet.inputSchema.required, ["stack_id"]);
       assert.deepEqual(
         Object.keys(stackSet.inputSchema.properties ?? {}).sort(),
@@ -133,12 +132,11 @@ describe("stdio", { concurrency: false }, () => {
       );
       const stackWait = listed.tools.find((tool) => tool.name === "stack_wait");
       assert.ok(stackWait);
-      assert.match(stackWait.description ?? "", /returns in_progress, not attention, with busy\[\] naming the PR, blocker, and agent; agents carries that PR's vortexStatus, cycloneStatus, vortexReview, and busy flags/);
-      assert.match(stackWait.description ?? "", /waiting or in_progress/);
+      assert.match(stackWait.description ?? "", /waiting or in_progress \(busy\[\]\/actAfter\/landGatePending\)/);
       assert.match(stackWait.description ?? "", /timeout_s: 1-45/);
-      assert.match(stackWait.description ?? "", /A timeout with either of those statuses is not a failure/);
-      assert.match(stackWait.description ?? "", /waiting and in_progress end this slice, and the next call is stack_wait again with the same cursor/);
-      assert.match(stackWait.description ?? "", /A timeout of failed means no assessment was produced/);
+      assert.match(stackWait.description ?? "", /call again with watch\.next\.args \(same cursor\)/);
+      assert.match(stackWait.description ?? "", /watch\.done true means stop/);
+      assert.match(stackWait.description ?? "", /failed means no snapshot was read/);
       assert.deepEqual(stackWait.inputSchema.required, ["stack_id"]);
       assert.deepEqual(Object.keys(stackWait.inputSchema.properties ?? {}).sort(),
         ["after_finished_at", "bounce_id", "enrolled_head_sha", "stack_id", "timeout_s"]);
@@ -171,6 +169,55 @@ describe("stdio", { concurrency: false }, () => {
       );
     } finally {
       await client.close();
+    }
+  });
+
+  test("stdio opt-in enables memory and web tool groups via flag or MERGESTORM_MCP_TOOLS", { timeout: 20_000 }, async () => {
+    const allClient = await connectStdioClient("http://127.0.0.1:1", { extraArgs: ["--tools=all"] });
+    try {
+      const listed = await allClient.listTools(undefined, { timeout: 10_000 });
+      assert.deepEqual(
+        listed.tools.map((tool) => tool.name).sort(),
+        [...MCP_ALL_TOOL_NAMES].sort(),
+      );
+      assert.equal(listed.tools.length, 39);
+      const annotations = Object.fromEntries(listed.tools.map((tool) => {
+        const { title: _title, ...hints } = tool.annotations ?? {};
+        return [tool.name, hints];
+      }));
+      for (const name of ["list_memories", "search_memory", "get_memory_mode", "web_search", "read_web_page"]) {
+        assert.deepEqual(annotations[name], { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, name);
+      }
+      assert.deepEqual(annotations.remember, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
+      for (const name of ["update_memory", "forget_memory", "set_memory_mode"]) {
+        assert.deepEqual(annotations[name], { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }, name);
+      }
+    } finally {
+      await allClient.close();
+    }
+
+    const webClient = await connectStdioClient("http://127.0.0.1:1", { extraEnv: { MERGESTORM_MCP_TOOLS: "web" } });
+    try {
+      const names = new Set((await webClient.listTools(undefined, { timeout: 10_000 })).tools.map((tool) => tool.name));
+      assert.ok(names.has("web_search"));
+      assert.ok(names.has("read_web_page"));
+      assert.ok(!names.has("remember"));
+    } finally {
+      await webClient.close();
+    }
+
+    const chatEnvClient = await connectStdioClient("http://127.0.0.1:1", {
+      extraEnv: { MERGESTORM_CHAT_ID: "6a1f0000-0000-4000-8000-000000000001" },
+    });
+    try {
+      const listed = await chatEnvClient.listTools(undefined, { timeout: 10_000 });
+      assert.deepEqual(
+        listed.tools.map((tool) => tool.name).sort(),
+        [...MCP_TOOL_NAMES].sort(),
+      );
+      assert.equal(listed.tools.length, 30);
+    } finally {
+      await chatEnvClient.close();
     }
   });
 

@@ -72,6 +72,47 @@ test("review_dismiss posts the exact identity and returns the gate with the next
   assert.equal(watch.next.args.stack_id, result.stack_id);
 });
 
+test("review_dismiss without review_id lets the server pick the review at the head", async () => {
+  originalFetch = globalThis.fetch;
+  let sent: Record<string, unknown> = {};
+  globalThis.fetch = async (_input, init) => {
+    sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json(result);
+  };
+  const payload = await reviewDismiss(
+    { owner: "marginsystems", repo: "mergestorm", pr_number: 2930, head_sha: HEAD, finding_ids: ["4118393726"], reason: "driverEnv already supplies TMPDIR to spawn" },
+    cfg,
+  );
+  assert.equal(payload.isError, undefined);
+  assert.equal("review_id" in sent, false);
+  assert.match(payload.summary, /seam review 5333776289 at 55ec048/);
+});
+
+test("review_dismiss accepts a call without review_id through the MCP schema", async () => {
+  originalFetch = globalThis.fetch;
+  let sent: Record<string, unknown> = {};
+  globalThis.fetch = async (_input, init) => {
+    sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json(result);
+  };
+  const server = createMergestormMcpServer({ config: cfg });
+  const client = new Client({ name: "test", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    const out = await client.callTool({
+      name: "review_dismiss",
+      arguments: { owner: "o", repo: "r", pr_number: 1, head_sha: HEAD, finding_ids: ["offdiff-1"], reason: "the cited guard already exists at the head" },
+    });
+    assert.equal(out.isError, undefined);
+    assert.equal("review_id" in sent, false);
+    assert.deepEqual(sent.finding_ids, ["offdiff-1"]);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("review_dismiss returns a refusal as an error envelope with the server code", async () => {
   originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>

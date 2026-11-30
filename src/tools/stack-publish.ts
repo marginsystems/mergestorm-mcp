@@ -7,6 +7,7 @@ import {
 } from "mergestorm/client";
 import { z } from "zod";
 import { withIssueReviewHint } from "./issue-review-wait.js";
+import { assertInsideSandbox } from "./sandbox.js";
 import { withWatchText } from "./stack-wait.js";
 import type { ToolPayload } from "./types.js";
 
@@ -69,6 +70,7 @@ export async function stackPublish(input: StackPublishInput, cfg?: Config, deps?
     return { summary: message, data: { error: { code: "invalid_input", message } }, isError: true };
   }
   try {
+    await assertInsideSandbox(parsed.data.cwd ?? process.cwd());
     const result = await publishWorkingBranch(
       {
         ...targetOf(parsed.data, cfg),
@@ -102,6 +104,9 @@ export async function stackPublishStatus(input: StackPublishStatusInput, cfg?: C
     return { summary: message, data: { error: { code: "invalid_input", message } }, isError: true };
   }
   try {
+    if (parsed.data.cwd !== undefined || !(parsed.data.owner && parsed.data.repo && parsed.data.branch)) {
+      await assertInsideSandbox(parsed.data.cwd ?? process.cwd());
+    }
     const status = await workingBranchPublication(targetOf(parsed.data, cfg), deps);
     return {
       summary: `${status.owner}/${status.repo} ${status.branch}: ${status.state}${status.head ? ` at ${status.head.sha}` : ""}${status.pr ? `, PR #${status.pr.number}` : ""}${status.stack ? `, stack ${status.stack.id}` : ""}`,

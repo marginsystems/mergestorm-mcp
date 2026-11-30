@@ -154,3 +154,26 @@ test("withIssueReviewHint leaves a refusal for a missing Fixes #N link without t
   const err = new CommandError("add Fixes #N for the PR's issue to the PR body", 4, "issue_not_approved", { reason: NO_LINKED_ISSUE });
   assert.equal(withIssueReviewHint(err, err.message), err.message);
 });
+
+test("issue_review_wait forwards AbortSignal to pollIssueReview and getIssueReview", async () => {
+  const controller = new AbortController();
+  let pollSignal: AbortSignal | undefined;
+  await issueReviewWait(TARGET, CFG, {
+    signal: controller.signal,
+    pollIssueReview: async (_cfg, _target, opts) => {
+      pollSignal = opts?.signal;
+      return status();
+    },
+  });
+  assert.equal(pollSignal, controller.signal);
+
+  let getSignal: AbortSignal | undefined;
+  await issueReviewWait({ ...TARGET, timeout_s: 0 }, CFG, {
+    signal: controller.signal,
+    getIssueReview: async (_cfg, _target, opts) => {
+      getSignal = opts?.signal;
+      return status();
+    },
+  });
+  assert.equal(getSignal, controller.signal);
+});

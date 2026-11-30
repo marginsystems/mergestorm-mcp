@@ -332,9 +332,10 @@ describe("review-pr", { concurrency: false }, () => {
       assert.equal((MCP_TOOL_NAMES as readonly string[]).includes("review_get"), false);
       assert.ok(MCP_TOOL_NAMES.includes("review_wait_pr"));
       assert.ok(MCP_TOOL_NAMES.includes("queue_status"));
+      assert.ok(MCP_TOOL_NAMES.includes("queue_cancel"));
       assert.deepEqual(
         MCP_TOOL_NAMES.filter((name) => name.startsWith("stack_")),
-        ["stack_adopt", "stack_enqueue", "stack_list", "stack_publish", "stack_publish_status", "stack_restack", "stack_set", "stack_status", "stack_wait"],
+        ["stack_adopt", "stack_enqueue", "stack_list", "stack_publish", "stack_publish_status", "stack_recover", "stack_restack", "stack_set", "stack_status", "stack_wait"],
       );
     });
   });

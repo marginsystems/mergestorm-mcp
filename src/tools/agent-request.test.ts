@@ -39,3 +39,13 @@ test("a rate limit carries retry_after_seconds, and a server without the route s
   stubFetch(404, "404 Not Found");
   await assert.rejects(agentRequest("/api/v1/agents/surge/setup", { method: "POST", json: {} }, cfg), /does not offer that action yet/);
 });
+
+test("agentRequest forwards AbortSignal to abort an in-flight request", async () => {
+  const controller = new AbortController();
+  globalThis.fetch = ((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+  })) as typeof fetch;
+  const pending = agentRequest("/api/v1/agents/cyclone/jobs/job-1", { method: "GET", signal: controller.signal }, cfg);
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+});

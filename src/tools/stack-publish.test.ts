@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { CommandError, type ServerPublishResult } from "mergestorm/client";
 import { stackPublish, stackPublishStatus } from "./stack-publish.js";
@@ -24,40 +27,49 @@ function published(branch: string, baseBranch: string): ServerPublishResult {
 }
 
 test("stack_publish sends the named branch through Mergestorm and returns the verified result with the watch obligation", async () => {
+  const repoDir = await mkdtemp(path.join(os.tmpdir(), "mcp-publish-repo-"));
+  const previous = process.env.MERGESTORM_SANDBOX_ROOT;
+  process.env.MERGESTORM_SANDBOX_ROOT = repoDir;
   const sent: Array<Record<string, unknown>> = [];
-  const result = await stackPublish(
-    { ...TARGET, cwd: "/repo", base: "main", title: "Add the logo", body: "Fixes #7", auto_land: false, replace_head: "c".repeat(40) },
-    CFG,
-    {
-      discoverTrunk: () => "main",
-      publishBranchServerSide: async (input) => {
-        sent.push(input);
-        return published(input.branch, input.baseBranch);
+  try {
+    const result = await stackPublish(
+      { ...TARGET, cwd: repoDir, base: "main", title: "Add the logo", body: "Fixes #7", auto_land: false, replace_head: "c".repeat(40) },
+      CFG,
+      {
+        discoverTrunk: () => "main",
+        publishBranchServerSide: async (input) => {
+          sent.push(input);
+          return published(input.branch, input.baseBranch);
+        },
       },
-    },
-  );
-  assert.equal(result.isError, undefined);
-  assert.deepEqual(sent, [
-    {
-      cfg: CFG,
-      cwd: "/repo",
-      owner: "acme",
-      repo: "widgets",
-      branch: "dot/feature",
-      baseBranch: "main",
-      title: "Add the logo",
-      body: "Fixes #7",
-      autoLand: false,
-      replaceHead: "c".repeat(40),
-    },
-  ]);
-  const data = result.data as { result: ServerPublishResult; watch: { done: boolean; next: { args: { stack_id: string } } } };
-  assert.equal(data.result.stack.autoPatchOverride, null);
-  assert.equal(data.result.head.tree, "e".repeat(40));
-  assert.equal(data.watch.done, false);
-  assert.equal(data.watch.next.args.stack_id, "33333333-3333-4333-8333-333333333333");
-  assert.match(result.summary, /^This stack is not landed\. Your task is not done\./);
-  assert.match(result.summary, /PR #77 \(a single PR onto main\), stack 33333333-3333-4333-8333-333333333333/);
+    );
+    assert.equal(result.isError, undefined);
+    assert.deepEqual(sent, [
+      {
+        cfg: CFG,
+        cwd: repoDir,
+        owner: "acme",
+        repo: "widgets",
+        branch: "dot/feature",
+        baseBranch: "main",
+        title: "Add the logo",
+        body: "Fixes #7",
+        autoLand: false,
+        replaceHead: "c".repeat(40),
+      },
+    ]);
+    const data = result.data as { result: ServerPublishResult; watch: { done: boolean; next: { args: { stack_id: string } } } };
+    assert.equal(data.result.stack.autoPatchOverride, null);
+    assert.equal(data.result.head.tree, "e".repeat(40));
+    assert.equal(data.watch.done, false);
+    assert.equal(data.watch.next.args.stack_id, "33333333-3333-4333-8333-333333333333");
+    assert.match(result.summary, /^This stack is not landed\. Your task is not done\./);
+    assert.match(result.summary, /PR #77 \(a single PR onto main\), stack 33333333-3333-4333-8333-333333333333/);
+  } finally {
+    if (previous === undefined) delete process.env.MERGESTORM_SANDBOX_ROOT;
+    else process.env.MERGESTORM_SANDBOX_ROOT = previous;
+    await rm(repoDir, { recursive: true, force: true });
+  }
 });
 
 test("stack_publish stacks onto a base other than trunk only with extend, and says so", async () => {
@@ -133,4 +145,51 @@ test("stack_publish_status reads one branch's publication and changes nothing", 
   assert.deepEqual(asked, [TARGET]);
   assert.equal((result.data.status as { state: string }).state, "opened");
   assert.equal(result.summary, `acme/widgets dot/feature: opened at ${"a".repeat(40)}, PR #77`);
+});
+
+test("stack_publish and stack_publish_status reject cwd outside MERGESTORM_SANDBOX_ROOT before any git or API call", async () => {
+  const sandbox = await mkdtemp(path.join(os.tmpdir(), "mcp-publish-sandbox-"));
+  const outside = await mkdtemp(path.join(os.tmpdir(), "mcp-publish-outside-"));
+  const previous = process.env.MERGESTORM_SANDBOX_ROOT;
+  process.env.MERGESTORM_SANDBOX_ROOT = sandbox;
+  let calls = 0;
+  try {
+    const pub = await stackPublish(
+      { ...TARGET, cwd: outside, base: "main", title: "t", body: "" },
+      CFG,
+      {
+        discoverTrunk: () => {
+          calls += 1;
+          return "main";
+        },
+        publishBranchServerSide: async () => {
+          calls += 1;
+          return published("dot/feature", "main");
+        },
+      },
+    );
+    assert.equal(pub.isError, true);
+    assert.equal((pub.data.error as { code: string }).code, "usage");
+    assert.match(pub.summary, /sandbox root/i);
+
+    const status = await stackPublishStatus(
+      { ...TARGET, cwd: outside },
+      CFG,
+      {
+        getStackPublication: async () => {
+          calls += 1;
+          return { state: "absent", ...TARGET, head: null, pr: null, stack: null };
+        },
+      },
+    );
+    assert.equal(status.isError, true);
+    assert.equal((status.data.error as { code: string }).code, "usage");
+    assert.match(status.summary, /sandbox root/i);
+    assert.equal(calls, 0);
+  } finally {
+    if (previous === undefined) delete process.env.MERGESTORM_SANDBOX_ROOT;
+    else process.env.MERGESTORM_SANDBOX_ROOT = previous;
+    await rm(sandbox, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
 });

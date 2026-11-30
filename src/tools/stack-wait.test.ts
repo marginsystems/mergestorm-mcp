@@ -334,7 +334,7 @@ test("a hosted stack_wait status line names only the next stack_wait call, not t
   assert.match(local.summary, /run mg stack watch stack-1/);
 });
 
-test("a hosted result keeps a repair's facts and drops its local git and push steps", () => {
+test("a hosted result keeps a repair's facts, adds hosted next_action, and drops local git and push steps", () => {
   const repair: StackRepairHint = {
     kind: "merge_conflict", prNumber: 12, headSha: "new-head", branch: "feature", liveParent: "main", files: ["a.ts"],
     steps: "git fetch origin main && git merge origin/main, fix a.ts, then git push", note: "Never force push.",
@@ -344,8 +344,18 @@ test("a hosted result keeps a repair's facts and drops its local git and push st
     content: [{ type: "text" as const, text: `${openWatch.message}\n\nStack stack-1 · attention${repairSummary(repair)}` }, { type: "text" as const, text: JSON.stringify(data) }],
     structuredContent: data,
   });
-  assert.deepEqual(result.structuredContent!.repair, { kind: "merge_conflict", prNumber: 12, headSha: "new-head", branch: "feature", liveParent: "main", files: ["a.ts"] });
-  assert.ok(result.content[0]!.text.endsWith("Stack stack-1 · attention\nRepair #12 (merge_conflict). Files: a.ts."), result.content[0]!.text);
+  assert.deepEqual(result.structuredContent!.repair, {
+    kind: "merge_conflict",
+    prNumber: 12,
+    headSha: "new-head",
+    branch: "feature",
+    liveParent: "main",
+    files: ["a.ts"],
+    next_action: 'Call cyclone_start with task "resolve_conflicts" for #12, then wait with cyclone_job until done.',
+  });
+  assert.ok(result.content[0]!.text.endsWith(
+    'Stack stack-1 · attention\nRepair #12 (merge_conflict). Files: a.ts. Next: Call cyclone_start with task "resolve_conflicts" for #12, then wait with cyclone_job until done.',
+  ), result.content[0]!.text);
   for (const local of [/git /, /push/, /\bmg\b/]) assert.doesNotMatch(result.content.map((part) => part.text).join("\n"), local);
 });
 
@@ -361,6 +371,28 @@ test("a hosted repair on a Breeze branch says the branch takes single-parent com
   });
   assert.equal((result.structuredContent!.repair as { publishedBy?: string }).publishedBy, "breeze");
   assert.ok(result.content[0]!.text.endsWith(
-    "\nRepair #12 (merge_conflict). Files: a.ts. breeze/fix-login-ab12 is a Breeze branch on main: open_pull_request publishes it with single-parent commits only, so a merge commit cannot be published.",
+    '\nRepair #12 (merge_conflict). Files: a.ts. breeze/fix-login-ab12 is a Breeze branch on main: open_pull_request publishes it with single-parent commits only, so a merge commit cannot be published. Next: Rebase breeze/fix-login-ab12 without a merge commit and republish, or call cyclone_start with task "resolve_conflicts" for #12 and wait with cyclone_job.',
   ), result.content[0]!.text);
+});
+
+test("hostedToolResult supplies actionable next_action across hosted attention repair kinds without local commands", () => {
+  const cases: Array<[StackRepairHint, RegExp]> = [
+    [{ kind: "ci_failure", prNumber: 12, headSha: "abc", branch: "feat", failingCheck: "lint", steps: "Run lint locally and git push" }, /cyclone_start.*fix_ci.*lint.*#12/],
+    [{ kind: "vortex_findings", prNumber: 12, headSha: "abc", branch: "feat", handoff: null, findings: "f1", steps: "Fix and push" }, /review_wait_pr.*cyclone_start.*fix_findings.*review_dismiss/],
+    [{ kind: "auto_land_off", prNumber: 12, headSha: "abc", branch: "feat", bounceKind: "ci_timeout", steps: "Fix and re-arm" }, /stack_set auto_land: true/],
+    [{ kind: "auto_land_switched_off", prNumber: 12, headSha: "abc", branch: "feat", offReason: "cancelled", steps: "Tell human" }, /Do not re-arm Auto land/],
+    [{ kind: "seam_review_stuck", prNumber: 12, headSha: "abc", branch: "feat", seamState: "reviewing", steps: "Click continue" }, /click Continue/],
+    [{ kind: "restack_failed", prNumber: 12, headSha: "abc", branch: "feat", liveParent: "main", restackKind: "api_error", steps: "mg stack restack" }, /stack_restack/],
+    [{ kind: "unit_abandoned", prNumber: 12, headSha: "abc", branch: "feat", steps: "Do not retarget" }, /Do not retarget PR bases/],
+  ];
+  for (const [repair, expected] of cases) {
+    const data = { stack: { id: "stack-1" }, repair, watch: openWatch };
+    const result = hostedToolResult({
+      content: [{ type: "text" as const, text: `${openWatch.message}\n\nStack stack-1 · attention${repairSummary(repair)}` }, { type: "text" as const, text: JSON.stringify(data) }],
+      structuredContent: data,
+    });
+    const hostedRepair = result.structuredContent!.repair as unknown as { next_action: string };
+    assert.match(hostedRepair.next_action, expected, repair.kind);
+    for (const local of [/git /, /push/, /\bmg\b/]) assert.doesNotMatch(result.content.map((part) => part.text).join("\n"), local, repair.kind);
+  }
 });

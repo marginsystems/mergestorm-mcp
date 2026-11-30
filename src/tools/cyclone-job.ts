@@ -59,6 +59,7 @@ export type CycloneJobWaitDeps = {
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   signal?: AbortSignal;
+  maxWaitS?: number;
 };
 
 function sleepFor(ms: number, signal?: AbortSignal): Promise<void> {
@@ -77,10 +78,11 @@ function sleepFor(ms: number, signal?: AbortSignal): Promise<void> {
 export async function cycloneJob(dispatchId: string, cfg?: Config, timeoutS = 0, deps: CycloneJobWaitDeps = {}): Promise<ToolPayload> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? sleepFor;
-  const deadline = now() + Math.min(Math.max(timeoutS, 0), CYCLONE_JOB_WAIT_MAX_S) * 1000;
+  const maxWaitS = Math.min(Math.max(deps.maxWaitS ?? CYCLONE_JOB_WAIT_MAX_S, 0), CYCLONE_JOB_WAIT_MAX_S);
+  const deadline = now() + Math.min(Math.max(timeoutS, 0), maxWaitS) * 1000;
   const route = `/api/v1/agents/cyclone/jobs/${encodeURIComponent(dispatchId)}`;
   for (;;) {
-    const payload = await agentRequest(route, { method: "GET" }, cfg);
+    const payload = await agentRequest(route, { method: "GET", signal: deps.signal }, cfg);
     if (payload.isError) return payload;
     if (isCycloneJobTerminal(payload.data)) return { ...payload, summary: cycloneJobSummary(payload.data) };
     const left = deadline - now();

@@ -31,6 +31,7 @@ export type IssueReviewWaitDeps = {
   pollIssueReview?: typeof pollIssueReview;
   pollIntervalMs?: number;
   now?: () => number;
+  signal?: AbortSignal;
 };
 
 export type IssueReviewWaitNextArgs = { owner: string; repo: string; number: number; after_round?: number; waiting_since?: string };
@@ -114,7 +115,9 @@ export async function issueReviewWait(
   };
   try {
     const resolved = cfg ?? (await loadConfig());
-    const read = timeout_s === 0 ? await (deps.getIssueReview ?? getIssueReview)(resolved, target) : null;
+    const read = timeout_s === 0
+      ? await (deps.getIssueReview ?? getIssueReview)(resolved, target, deps.signal ? { signal: deps.signal } : undefined)
+      : null;
     const status = timeout_s === 0
       ? read && { ...read, wait: issueReviewWaitAfter(read, { afterRound: after_round, waitedMs: now() - since, nowMs: now() }) }
       : await (deps.pollIssueReview ?? pollIssueReview)(resolved, target, {
@@ -122,6 +125,7 @@ export async function issueReviewWait(
         ...(after_round !== undefined ? { afterRound: after_round } : {}),
         waitingSince: since,
         ...(deps.pollIntervalMs !== undefined ? { intervalMs: deps.pollIntervalMs } : {}),
+        ...(deps.signal ? { signal: deps.signal } : {}),
       });
     if (!status) {
       return failure(

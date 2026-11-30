@@ -8,10 +8,10 @@ import {
 import { payloadFromRateLimit } from "./envelope.js";
 import type { ToolPayload } from "./types.js";
 
-export async function reviewGet(jobId: string, cfg?: Config): Promise<ToolPayload> {
+export async function reviewGet(jobId: string, cfg?: Config, opts: { signal?: AbortSignal } = {}): Promise<ToolPayload> {
   let row: unknown;
   try {
-    row = await getReview(jobId, cfg);
+    row = await getReview(jobId, cfg, { signal: opts.signal });
   } catch (err) {
     const rateLimited = payloadFromRateLimit(err, jobId);
     if (rateLimited) return rateLimited;

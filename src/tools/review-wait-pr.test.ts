@@ -33,6 +33,33 @@ describe("review-wait-pr", { concurrency: false }, () => {
     assert.deepEqual((result.data as { background_task?: unknown }).background_task, { id: "t1", title: "Review acme/app#41" });
   });
 
+  test("review_wait_pr from a Breeze chat names the chat on every review read, so the server marks a finished result read there, and records no wait", async () => {
+    const hosted = { ...cfg, ignoreEnv: true };
+    const reads: Array<string | null> = [];
+    const posted: unknown[] = [];
+    let polls = 0;
+    globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
+      if (url.includes("/chat-waits")) {
+        posted.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ task: { id: "t1", title: "Review acme/app#41" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      reads.push(new Headers(init.headers).get("x-mergestorm-chat-id"));
+      polls += 1;
+      const done = polls > 1;
+      return new Response(JSON.stringify({
+        schema: "mergestorm.pr_review/v1", id: "r1", owner: "acme", repo: "app", pr_number: 41, status: done ? "completed" : "in_progress", raw_status: done ? "completed" : "in_progress",
+        phase: null, verdict: done ? "approve" : null, head_sha: "c188141aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", pass: 1, review_count: 1, skip_reason: null,
+        reviewed_at: null, finding_count: done ? 0 : null, findings: null, patch_policy: null,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const result = await reviewWaitPr("acme", "app", 41, "c188141", 5, hosted, { chatId: CHAT, pollIntervalMs: 10 });
+    assert.equal((result.data as { status?: string }).status, "completed");
+    await reviewWaitPr("acme", "app", 41, "c188141", 0, hosted, { chatId: CHAT });
+    await reviewWaitPr("acme", "app", 41, "c188141", 0, hosted, {});
+    assert.deepEqual(reads, [CHAT, CHAT, CHAT, null]);
+    assert.deepEqual(posted, []);
+  });
+
   test("review_wait_pr without a chat id registers nothing", async () => {
     const posted = stub();
     const result = await reviewWaitPr("acme", "app", 41, "c188141", 1, cfg, { pollIntervalMs: 50 });
@@ -249,7 +276,7 @@ describe("review-pr", { concurrency: false }, () => {
       assert.equal(result.data.pass, null);
       assert.equal(result.data.finding_count, null);
       assert.match(String(result.data.error), /^Timed out waiting for PR review acme\/widgets#12\. No Vortex pass after pass 1 exists for acme\/widgets#12 at abc123def456 yet\./);
-      assert.match(String(result.data.error), /comment "@mergestorm-vortex review" on the PR to run it, or review the branch locally with mg review/);
+      assert.match(String(result.data.error), /start it with mergestorm pr acme\/widgets#12 --start --head abc123def456 \(the MCP tool review_start_pr is the same start\), or review the branch locally with mg review/);
       assert.match(result.summary, /^acme\/widgets#12 · none · No Vortex pass after pass 1 exists/);
       assert.doesNotMatch(result.summary, /in_progress/);
     });
@@ -349,5 +376,15 @@ describe("review-pr", { concurrency: false }, () => {
     const result = await reviewWaitPr("acme", "widgets", 12, undefined, undefined, cfg);
     assert.equal(calls, 1);
     assert.equal(result.data.status, "in_progress");
+  });
+
+  test("review_wait_pr forwards AbortSignal to cancel an in-flight poll", async (t) => {
+    const controller = new AbortController();
+    t.mock.method(globalThis, "fetch", (_input: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+    }));
+    const pending = reviewWaitPr("acme", "widgets", 12, undefined, 45, cfg, { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
   });
 });

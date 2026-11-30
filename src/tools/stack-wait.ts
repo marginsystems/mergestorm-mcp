@@ -77,11 +77,55 @@ export function hostedStackWatch(watch: StackWatchObligation): HostedStackWatch 
 
 type McpTextResult = { isError?: boolean; content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown> };
 
-type HostedStackRepair = Omit<StackRepairHint, "steps" | "note">;
+type HostedStackRepair = Omit<StackRepairHint, "steps" | "note"> & { next_action: string };
+
+function hostedRepairNextAction(repair: StackRepairHint): string {
+  switch (repair.kind) {
+    case "merge_conflict":
+    case "restack_conflict":
+      return "publishedBy" in repair && repair.publishedBy === "breeze"
+        ? `Rebase ${repair.branch} without a merge commit and republish, or call cyclone_start with task "resolve_conflicts" for #${repair.prNumber} and wait with cyclone_job.`
+        : `Call cyclone_start with task "resolve_conflicts" for #${repair.prNumber}, then wait with cyclone_job until done.`;
+    case "restack_failed":
+      return "Call stack_restack to retry the restack, or call stack_status to inspect the restack error.";
+    case "ci_failure":
+      return `Call cyclone_start with task "fix_ci"${repair.failingCheck ? ` (failing_check: "${repair.failingCheck}")` : ""} for #${repair.prNumber}, then wait with cyclone_job until done.`;
+    case "vortex_findings":
+    case "cyclone_stalled":
+      return `Read findings with review_wait_pr for #${repair.prNumber}; call cyclone_start with task "fix_findings" (then cyclone_job), or call review_dismiss for verified false alarms.`;
+    case "vortex_failed":
+    case "vortex_not_green":
+      return `Check or start Vortex on #${repair.prNumber} with review_wait_pr or review_start_pr.`;
+    case "auto_land_off":
+      return "Resolve the bounce cause first, then re-arm with stack_set auto_land: true (or stack_enqueue).";
+    case "auto_land_switched_off":
+      return "Do not re-arm Auto land yourself; tell the human it is off and why.";
+    case "seam_review_stuck":
+      return "Call stack_recover with action \"resume_seam\" to re-queue the seam review at the live head (or tell the human to click Continue on the stack).";
+    case "unit_abandoned":
+      return "Do not retarget PR bases; ask the human whether to re-adopt or resubmit the stack.";
+    case "land_pr_unavailable":
+      return repair.detail && /head invalid|branch.*(missing|deleted|not found)|reference does not exist|no_branch/i.test(repair.detail)
+        ? "Tell the human to restore the unit branch from the closed land PR or decide whether to close the stack."
+        : "Call stack_recover with action \"ensure_land_pr\" if the unit branch still exists; if it is missing, tell the human to restore it from the closed land PR.";
+    case "ci_unreadable":
+      return "Tell the human to grant the Mergestorm GitHub App permission to read checks on this repository.";
+    case "members_remaining":
+      return "Close, retarget, or adopt the extra PR on the unit branch before queueing the land PR.";
+    case "queue_stalled":
+      return "Inspect queue_status and report the stalled merge queue entry to the human.";
+    case "vortex_skipped":
+      return "Enable Vortex review on this repository or start a review with review_start_pr.";
+    case "ci_pending":
+    case "promote_failed":
+    case "auto_land_waiting":
+      return "Read stack_status for the live wait details and report or resolve the underlying blocker.";
+  }
+}
 
 function hostedStackRepair(repair: StackRepairHint): HostedStackRepair {
   const { steps: _steps, note: _note, findings: _findings, ...facts } = repair as StackRepairHint & { note?: string; findings?: string };
-  return facts;
+  return { ...facts, next_action: hostedRepairNextAction(repair) };
 }
 
 function hostedRepairSummary(repair: StackRepairHint): string {
@@ -89,7 +133,7 @@ function hostedRepairSummary(repair: StackRepairHint): string {
   const breeze = "publishedBy" in repair && repair.publishedBy === "breeze"
     ? ` ${repair.branch} is a Breeze branch${repair.liveParent ? ` on ${repair.liveParent}` : ""}: open_pull_request publishes it with single-parent commits only, so a merge commit cannot be published.`
     : "";
-  return `\nRepair #${repair.prNumber} (${repair.kind}).${files}${breeze}`;
+  return `\nRepair #${repair.prNumber} (${repair.kind}).${files}${breeze} Next: ${hostedRepairNextAction(repair)}`;
 }
 
 export function hostedToolResult<T extends McpTextResult>(result: T): T {

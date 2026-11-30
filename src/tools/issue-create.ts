@@ -1,5 +1,6 @@
 import { CommandError, openStackIssue, parseGithubOriginRepo, type Config } from "mergestorm/client";
 import { z } from "zod";
+import { assertInsideSandbox } from "./sandbox.js";
 import type { ToolPayload } from "./types.js";
 
 export const issueCreateSchema = {
@@ -33,6 +34,9 @@ export async function issueCreate(input: IssueCreateInput, cfg?: Config, deps: I
   }
   const { title, body, labels, owner, repo, cwd } = parsed.data;
   try {
+    if (cwd !== undefined || !(owner && repo)) {
+      await assertInsideSandbox(cwd ?? process.cwd());
+    }
     const target = owner && repo ? { owner, repo } : (deps.parseGithubOriginRepo ?? parseGithubOriginRepo)(cwd);
     if (!target) {
       const message = "Could not read a GitHub owner/repo from origin. Pass owner and repo.";

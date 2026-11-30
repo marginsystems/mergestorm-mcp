@@ -169,6 +169,7 @@ describe("review-write", { concurrency: false }, () => {
 
     test("review_submit accepts an explicit diff from a non-git cwd", async () => {
       const cwd = await mkdtemp(path.join(os.tmpdir(), "mcp-diff-cwd-"));
+      process.env.MERGESTORM_SANDBOX_ROOT = cwd;
       try {
         const mock = mockReviewFetch([
           { status: 202, body: { job_id: "job_diff", status: "queued" } },
@@ -180,6 +181,7 @@ describe("review-write", { concurrency: false }, () => {
         assert.match(posted.diff, /changed/);
         assert.equal(mock.calls(), 1);
       } finally {
+        delete process.env.MERGESTORM_SANDBOX_ROOT;
         await rm(cwd, { recursive: true, force: true });
       }
     });
@@ -378,6 +380,26 @@ describe("review-write", { concurrency: false }, () => {
       } finally {
         await rm(f.root, { recursive: true, force: true });
         delete process.env.MERGESTORM_SANDBOX_ROOT;
+      }
+    });
+
+    test("review_submit with explicit diff rejects cwd outside MERGESTORM_SANDBOX_ROOT before calling API", async () => {
+      const sandbox = await mkdtemp(path.join(os.tmpdir(), "mcp-diff-sandbox-"));
+      const outside = await mkdtemp(path.join(os.tmpdir(), "mcp-diff-outside-"));
+      process.env.MERGESTORM_SANDBOX_ROOT = sandbox;
+      try {
+        const mock = mockReviewFetch([
+          { status: 202, body: { job_id: "job_should_not_post", status: "queued" } },
+        ]);
+        await assert.rejects(
+          () => reviewSubmit({ cwd: outside, diff: "diff --git a/a b/a\n+x\n", wait: false }, cfg),
+          /sandbox root/i,
+        );
+        assert.equal(mock.calls(), 0);
+      } finally {
+        delete process.env.MERGESTORM_SANDBOX_ROOT;
+        await rm(sandbox, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
       }
     });
   });

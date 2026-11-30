@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { CommandError } from "mergestorm/client";
 import { issueCreate } from "./issue-create.js";
@@ -22,15 +25,24 @@ test("issue_create opens the issue on the named repository and tells the agent h
 });
 
 test("issue_create falls back to the origin repository and reports an issue it already opened", async () => {
-  const result = await issueCreate({ title: "Fix it", cwd: "/repo" }, CFG, {
-    parseGithubOriginRepo: (cwd) => (cwd === "/repo" ? { owner: "acme", repo: "widgets" } : null),
-    openStackIssue: async (input) => {
-      assert.deepEqual(input, { owner: "acme", repo: "widgets", title: "Fix it", body: "", labels: [] });
-      return { number: 12, url: "u", created: false };
-    },
-  });
-  assert.match(result.summary, /^Already open: acme\/widgets#12/);
-  assert.equal(result.data.created, false);
+  const repoDir = await mkdtemp(path.join(os.tmpdir(), "mcp-issue-repo-"));
+  const previous = process.env.MERGESTORM_SANDBOX_ROOT;
+  process.env.MERGESTORM_SANDBOX_ROOT = repoDir;
+  try {
+    const result = await issueCreate({ title: "Fix it", cwd: repoDir }, CFG, {
+      parseGithubOriginRepo: (cwd) => (cwd === repoDir ? { owner: "acme", repo: "widgets" } : null),
+      openStackIssue: async (input) => {
+        assert.deepEqual(input, { owner: "acme", repo: "widgets", title: "Fix it", body: "", labels: [] });
+        return { number: 12, url: "u", created: false };
+      },
+    });
+    assert.match(result.summary, /^Already open: acme\/widgets#12/);
+    assert.equal(result.data.created, false);
+  } finally {
+    if (previous === undefined) delete process.env.MERGESTORM_SANDBOX_ROOT;
+    else process.env.MERGESTORM_SANDBOX_ROOT = previous;
+    await rm(repoDir, { recursive: true, force: true });
+  }
 });
 
 test("issue_create rejects bad input before any request and reports a refusal with its code", async () => {
@@ -54,4 +66,33 @@ test("issue_create rejects bad input before any request and reports a refusal wi
     },
   });
   assert.deepEqual(refused.data.error, { code: "rate_limited", message: "Rate limited.", retry_after_seconds: 12 });
+});
+
+test("issue_create rejects cwd outside MERGESTORM_SANDBOX_ROOT before reading origin or calling API", async () => {
+  const sandbox = await mkdtemp(path.join(os.tmpdir(), "mcp-issue-sandbox-"));
+  const outside = await mkdtemp(path.join(os.tmpdir(), "mcp-issue-outside-"));
+  const previous = process.env.MERGESTORM_SANDBOX_ROOT;
+  process.env.MERGESTORM_SANDBOX_ROOT = sandbox;
+  let calls = 0;
+  try {
+    const result = await issueCreate({ title: "Fix it", cwd: outside }, CFG, {
+      parseGithubOriginRepo: () => {
+        calls += 1;
+        return { owner: "acme", repo: "widgets" };
+      },
+      openStackIssue: async () => {
+        calls += 1;
+        return { number: 1, url: "u", created: true };
+      },
+    });
+    assert.equal(result.isError, true);
+    assert.equal((result.data.error as { code: string }).code, "usage");
+    assert.match(result.summary, /sandbox root/i);
+    assert.equal(calls, 0);
+  } finally {
+    if (previous === undefined) delete process.env.MERGESTORM_SANDBOX_ROOT;
+    else process.env.MERGESTORM_SANDBOX_ROOT = previous;
+    await rm(sandbox, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
 });
