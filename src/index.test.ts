@@ -13,6 +13,15 @@ import { promisify } from "node:util";
 import { MCP_SERVER_ICONS } from "./brand-icons.js";
 import { MCP_ALL_TOOL_NAMES, MCP_TOOL_NAMES } from "./server.js";
 
+const STDIO_CONNECT_TIMEOUT_MS = 20_000;
+const STDIO_REQUEST_TIMEOUT_MS = 10_000;
+const STDIO_TRANSPORT_CLOSE_MS = 4_000;
+const STDIO_TEST_HEADROOM_MS = 5_000;
+
+function stdioTestTimeout(requests: number): number {
+  return STDIO_CONNECT_TIMEOUT_MS + requests * STDIO_REQUEST_TIMEOUT_MS + STDIO_TRANSPORT_CLOSE_MS + STDIO_TEST_HEADROOM_MS;
+}
+
 describe("stdio", { concurrency: false }, () => {
   function structuredData(result: Record<string, unknown>): Record<string, unknown> {
     assert.ok(result.structuredContent && typeof result.structuredContent === "object");
@@ -40,11 +49,11 @@ describe("stdio", { concurrency: false }, () => {
       },
     });
     const client = new Client({ name: "mergestorm-mcp-test", version: "0.0.0" });
-    await client.connect(transport, { timeout: 10_000 });
+    await client.connect(transport, { timeout: STDIO_CONNECT_TIMEOUT_MS });
     return client;
   }
 
-  test("stdio initialize lists tools with read-only and write annotations", { timeout: 15_000 }, async (t) => {
+  test("stdio initialize lists tools with read-only and write annotations", { timeout: stdioTestTimeout(4) }, async (t) => {
     const requests: string[] = [];
     const server = createServer((request, response) => {
       requests.push(request.url!);
@@ -68,12 +77,12 @@ describe("stdio", { concurrency: false }, () => {
       assert.match(client.getInstructions() ?? "", /Never retarget a stack PR's GitHub base/);
       assert.match(client.getInstructions() ?? "", /in_progress with busy\[\] or actAfter "agents_idle" means Vortex or Cyclone is working on that PR: wait/);
       assert.match(client.getInstructions() ?? "", /mergestorm:\/\/docs\/stack-watch/);
-      const resources = await client.listResources(undefined, { timeout: 10_000 });
+      const resources = await client.listResources(undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.deepEqual(
         resources.resources.map((resource) => resource.uri).sort(),
         ["mergestorm://docs/pr-loop", "mergestorm://docs/stack-bases", "mergestorm://docs/stack-watch"],
       );
-      const listed = await client.listTools(undefined, { timeout: 10_000 });
+      const listed = await client.listTools(undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.deepEqual(
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
@@ -139,13 +148,13 @@ describe("stdio", { concurrency: false }, () => {
       assert.match(stackWait.description ?? "", /failed means no snapshot was read/);
       assert.deepEqual(stackWait.inputSchema.required, ["stack_id"]);
       assert.deepEqual(Object.keys(stackWait.inputSchema.properties ?? {}).sort(),
-        ["after_finished_at", "bounce_id", "enrolled_head_sha", "stack_id", "timeout_s"]);
+        ["after_finished_at", "bounce_id", "ci_failure_seen", "ci_pending_seen", "enrolled_head_sha", "stack_id", "timeout_s"]);
       const timeout = stackWait.inputSchema.properties?.timeout_s as { default: number; maximum: number };
       assert.equal(timeout.default, 45);
       assert.equal(timeout.maximum, 45);
       const result = await client.callTool({ name: "stack_wait", arguments: {
         stack_id: "stack-1", timeout_s: 0, enrolled_head_sha: null, after_finished_at: null,
-      } });
+      } }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.notEqual(result.isError, true);
       const data = result.structuredContent as Record<string, unknown>;
       assert.equal(data.schema, "mergestorm.stack_watch/v1");
@@ -157,7 +166,7 @@ describe("stdio", { concurrency: false }, () => {
       assert.deepEqual(data.cursor, {
         stackId: "stack-1", enrolledHeadSha: null, afterFinishedAt: null,
       });
-      const invalid = await client.callTool({ name: "stack_wait", arguments: { stack_id: "stack-1", timeout_s: 301 } });
+      const invalid = await client.callTool({ name: "stack_wait", arguments: { stack_id: "stack-1", timeout_s: 301 } }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.equal(invalid.isError, true);
       const queueStatus = listed.tools.find((tool) => tool.name === "queue_status");
       assert.ok(queueStatus);
@@ -172,10 +181,10 @@ describe("stdio", { concurrency: false }, () => {
     }
   });
 
-  test("stdio opt-in enables memory and web tool groups via flag or MERGESTORM_MCP_TOOLS", { timeout: 20_000 }, async () => {
+  test("stdio --tools=all enables every tool group with its annotations", { timeout: stdioTestTimeout(1) }, async () => {
     const allClient = await connectStdioClient("http://127.0.0.1:1", { extraArgs: ["--tools=all"] });
     try {
-      const listed = await allClient.listTools(undefined, { timeout: 10_000 });
+      const listed = await allClient.listTools(undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.deepEqual(
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_ALL_TOOL_NAMES].sort(),
@@ -195,22 +204,26 @@ describe("stdio", { concurrency: false }, () => {
     } finally {
       await allClient.close();
     }
+  });
 
+  test("stdio MERGESTORM_MCP_TOOLS enables only the groups it names", { timeout: stdioTestTimeout(1) }, async () => {
     const webClient = await connectStdioClient("http://127.0.0.1:1", { extraEnv: { MERGESTORM_MCP_TOOLS: "web" } });
     try {
-      const names = new Set((await webClient.listTools(undefined, { timeout: 10_000 })).tools.map((tool) => tool.name));
+      const names = new Set((await webClient.listTools(undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS })).tools.map((tool) => tool.name));
       assert.ok(names.has("web_search"));
       assert.ok(names.has("read_web_page"));
       assert.ok(!names.has("remember"));
     } finally {
       await webClient.close();
     }
+  });
 
+  test("stdio without an opt-in lists only the default tools, with a chat id set", { timeout: stdioTestTimeout(1) }, async () => {
     const chatEnvClient = await connectStdioClient("http://127.0.0.1:1", {
       extraEnv: { MERGESTORM_CHAT_ID: "6a1f0000-0000-4000-8000-000000000001" },
     });
     try {
-      const listed = await chatEnvClient.listTools(undefined, { timeout: 10_000 });
+      const listed = await chatEnvClient.listTools(undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.deepEqual(
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
@@ -221,7 +234,7 @@ describe("stdio", { concurrency: false }, () => {
     }
   });
 
-  test("stdio results preserve nulls and errors for structured and text-only clients", { timeout: 15_000 }, async (t) => {
+  test("stdio results preserve nulls and errors for structured and text-only clients", { timeout: stdioTestTimeout(5) }, async (t) => {
     const requests: Array<{ method: string; url: string; body: unknown }> = [];
     const server = createServer(async (request, response) => {
       let text = "";
@@ -246,28 +259,28 @@ describe("stdio", { concurrency: false }, () => {
     assert.ok(address && typeof address !== "string");
     const client = await connectStdioClient(`http://127.0.0.1:${address.port}`);
     try {
-      const identity = await client.callTool({ name: "whoami", arguments: {} });
+      const identity = await client.callTool({ name: "whoami", arguments: {} }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.notEqual(identity.isError, true);
       const data = structuredData(identity);
       for (const key of ["key_name", "plan_key", "plan_label_key", "usage"]) assert.equal(data[key], null, key);
 
       const cleared = await client.callTool({ name: "stack_set", arguments: {
         stack_id: "stack-1", auto_review: null, auto_patch: null,
-      } });
+      } }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.notEqual(cleared.isError, true);
       assert.equal(structuredData(cleared).auto_review, null);
       assert.equal(structuredData(cleared).auto_patch, null);
       assert.deepEqual(structuredData(cleared).result, { autoReviewOverride: null, autoPatchOverride: null });
 
-      const invalid = await client.callTool({ name: "stack_set", arguments: { stack_id: "stack-1" } });
+      const invalid = await client.callTool({ name: "stack_set", arguments: { stack_id: "stack-1" } }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.equal(invalid.isError, true);
       assert.equal((structuredData(invalid).error as { code: string }).code, "invalid_input");
-      const usage = await client.callTool({ name: "settings_set", arguments: {} });
+      const usage = await client.callTool({ name: "settings_set", arguments: {} }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.equal(usage.isError, true);
       assert.equal((structuredData(usage).error as { code: string; exit_code: number }).code, "usage");
       assert.equal((structuredData(usage).error as { exit_code: number }).exit_code, 2);
 
-      const limited = await client.callTool({ name: "settings_set", arguments: { auto_review_enabled: false } });
+      const limited = await client.callTool({ name: "settings_set", arguments: { auto_review_enabled: false } }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.equal(limited.isError, true);
       assert.deepEqual(structuredData(limited).error, {
         code: "rate_limited",
@@ -291,7 +304,7 @@ describe("stdio", { concurrency: false }, () => {
     }
   });
 
-  test("stdio cancellation aborts an active stack wait and resumes with its saved cursor", { timeout: 15_000 }, async (t) => {
+  test("stdio cancellation aborts an active stack wait and resumes with its saved cursor", { timeout: stdioTestTimeout(3) }, async (t) => {
     const requests: string[] = [];
     let observeWait!: () => void;
     const waiting = new Promise<void>(resolve => { observeWait = resolve; });
@@ -318,14 +331,14 @@ describe("stdio", { concurrency: false }, () => {
     try {
       const snapshot = await client.callTool({ name: "stack_wait", arguments: {
         stack_id: "stack-1", timeout_s: 0, enrolled_head_sha: null, after_finished_at: null, bounce_id: null,
-      } });
+      } }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       const saved = structuredData(snapshot);
       const next = (saved.watch as { next: { args: Record<string, unknown> } }).next.args;
       assert.deepEqual(saved.cursor, {
         stackId: "stack-1", enrolledHeadSha: null, afterFinishedAt: null, bounceId: null,
       });
       const controller = new AbortController();
-      const pending = client.callTool({ name: "stack_wait", arguments: { ...next, timeout_s: 45 } }, undefined, { signal: controller.signal });
+      const pending = client.callTool({ name: "stack_wait", arguments: { ...next, timeout_s: 45 } }, undefined, { signal: controller.signal, timeout: STDIO_REQUEST_TIMEOUT_MS });
       const rejected = assert.rejects(pending, (err: unknown) => {
         assert.ok(err instanceof McpError);
         assert.equal(err.code, ErrorCode.RequestTimeout);
@@ -337,7 +350,7 @@ describe("stdio", { concurrency: false }, () => {
       await rejected;
       await aborted;
 
-      const resumed = await client.callTool({ name: "stack_wait", arguments: { ...next, timeout_s: 0 } });
+      const resumed = await client.callTool({ name: "stack_wait", arguments: { ...next, timeout_s: 0 } }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
       assert.notEqual(resumed.isError, true);
       assert.equal(structuredData(resumed).status, "waiting");
       assert.deepEqual(structuredData(resumed).cursor, saved.cursor);

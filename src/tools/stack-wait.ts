@@ -23,6 +23,8 @@ export const stackWaitSchema = {
   enrolled_head_sha: z.string().nullable().optional(),
   after_finished_at: z.string().nullable().optional(),
   bounce_id: z.string().nullable().optional(),
+  ci_failure_seen: z.string().nullable().optional(),
+  ci_pending_seen: z.string().nullable().optional(),
 };
 
 export type StackWaitInput = {
@@ -31,6 +33,8 @@ export type StackWaitInput = {
   enrolled_head_sha?: string | null;
   after_finished_at?: string | null;
   bounce_id?: string | null;
+  ci_failure_seen?: string | null;
+  ci_pending_seen?: string | null;
 };
 
 export function repairSummary(repair: StackRepairHint | null | undefined): string {
@@ -83,9 +87,7 @@ function hostedRepairNextAction(repair: StackRepairHint): string {
   switch (repair.kind) {
     case "merge_conflict":
     case "restack_conflict":
-      return "publishedBy" in repair && repair.publishedBy === "breeze"
-        ? `Rebase ${repair.branch} without a merge commit and republish, or call cyclone_start with task "resolve_conflicts" for #${repair.prNumber} and wait with cyclone_job.`
-        : `Call cyclone_start with task "resolve_conflicts" for #${repair.prNumber}, then wait with cyclone_job until done.`;
+      return `Call cyclone_start with task "resolve_conflicts" for #${repair.prNumber}, then wait with cyclone_job until done.`;
     case "restack_failed":
       return "Call stack_restack to retry the restack, or call stack_status to inspect the restack error.";
     case "ci_failure":
@@ -130,10 +132,7 @@ function hostedStackRepair(repair: StackRepairHint): HostedStackRepair {
 
 function hostedRepairSummary(repair: StackRepairHint): string {
   const files = "files" in repair && repair.files.length ? ` Files: ${repair.files.join(", ")}.` : "";
-  const breeze = "publishedBy" in repair && repair.publishedBy === "breeze"
-    ? ` ${repair.branch} is a Breeze branch${repair.liveParent ? ` on ${repair.liveParent}` : ""}: open_pull_request publishes it with single-parent commits only, so a merge commit cannot be published.`
-    : "";
-  return `\nRepair #${repair.prNumber} (${repair.kind}).${files}${breeze} Next: ${hostedRepairNextAction(repair)}`;
+  return `\nRepair #${repair.prNumber} (${repair.kind}).${files} Next: ${hostedRepairNextAction(repair)}`;
 }
 
 export function hostedToolResult<T extends McpTextResult>(result: T): T {
@@ -176,6 +175,8 @@ function stackWaitStatusLine(envelope: StackWatchEnvelope, hosted: boolean): str
     `enrolled_head_sha ${JSON.stringify(envelope.cursor.enrolledHeadSha)}`,
     ...(envelope.cursor.afterFinishedAt !== undefined ? [`after_finished_at ${JSON.stringify(envelope.cursor.afterFinishedAt)}`] : []),
     ...(envelope.cursor.bounceId !== undefined ? [`bounce_id ${JSON.stringify(envelope.cursor.bounceId)}`] : []),
+    ...(envelope.cursor.ciFailureSeen !== undefined ? [`ci_failure_seen ${JSON.stringify(envelope.cursor.ciFailureSeen)}`] : []),
+    ...(envelope.cursor.ciPendingSeenAt !== undefined ? [`ci_pending_seen ${JSON.stringify(envelope.cursor.ciPendingSeenAt)}`] : []),
   ];
   const background = hosted ? "" : `only with a confirmed host notification that resumes this task, run ${stackWatchBackgroundCommand(envelope.stackId, envelope.cursor)} as a background command and end your turn; otherwise `;
   return `${base} · watch not finished: ${background}call stack_wait again with timeout_s 45 and the same cursor: ${selectors.join(", ")}`;
@@ -189,12 +190,15 @@ export async function stackWait(
   const args = z.object(stackWaitSchema).parse(input);
   const config = cfg ?? await loadConfig();
   const cursor: StackWatchCursor | undefined =
-    args.enrolled_head_sha !== undefined || args.after_finished_at !== undefined || args.bounce_id !== undefined
+    args.enrolled_head_sha !== undefined || args.after_finished_at !== undefined || args.bounce_id !== undefined ||
+    args.ci_failure_seen !== undefined || args.ci_pending_seen !== undefined
       ? {
           stackId: args.stack_id,
           enrolledHeadSha: args.enrolled_head_sha ?? null,
           ...(args.after_finished_at !== undefined ? { afterFinishedAt: args.after_finished_at } : {}),
           ...(args.bounce_id !== undefined ? { bounceId: args.bounce_id } : {}),
+          ...(args.ci_failure_seen !== undefined ? { ciFailureSeen: args.ci_failure_seen } : {}),
+          ...(args.ci_pending_seen !== undefined ? { ciPendingSeenAt: args.ci_pending_seen } : {}),
         }
       : undefined;
   let envelope: StackWatchEnvelope;

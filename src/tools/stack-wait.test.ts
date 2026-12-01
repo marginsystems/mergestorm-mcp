@@ -46,6 +46,20 @@ test("stack_wait passes cursor values unchanged and returns the poller envelope"
   assert.notEqual(result.isError, true);
 });
 
+test("#8144: stack_wait passes ci_failure_seen through as the cursor's acknowledgement", async () => {
+  await stackWait({ stack_id: "stack-1", ci_failure_seen: "eyJoZWFk" }, {}, { pollStackWatch: async (_cfg, _id, opts) => {
+    assert.deepEqual(opts?.cursor, { stackId: "stack-1", enrolledHeadSha: null, ciFailureSeen: "eyJoZWFk" });
+    return envelope;
+  } });
+});
+
+test("#8171: stack_wait passes ci_pending_seen through as the cursor's reminder time", async () => {
+  await stackWait({ stack_id: "stack-1", ci_pending_seen: "2026-12-01T15:39:02.000Z" }, {}, { pollStackWatch: async (_cfg, _id, opts) => {
+    assert.deepEqual(opts?.cursor, { stackId: "stack-1", enrolledHeadSha: null, ciPendingSeenAt: "2026-12-01T15:39:02.000Z" });
+    return envelope;
+  } });
+});
+
 test("stack_wait defaults to 45 seconds and lets the poller enroll a fresh cursor", async () => {
   await stackWait({ stack_id: "stack-1" }, {}, { pollStackWatch: async (_cfg, _id, opts) => {
     assert.equal(opts?.timeoutMs, 45_000);
@@ -357,22 +371,6 @@ test("a hosted result keeps a repair's facts, adds hosted next_action, and drops
     'Stack stack-1 · attention\nRepair #12 (merge_conflict). Files: a.ts. Next: Call cyclone_start with task "resolve_conflicts" for #12, then wait with cyclone_job until done.',
   ), result.content[0]!.text);
   for (const local of [/git /, /push/, /\bmg\b/]) assert.doesNotMatch(result.content.map((part) => part.text).join("\n"), local);
-});
-
-test("a hosted repair on a Breeze branch says the branch takes single-parent commits only", () => {
-  const repair: StackRepairHint = {
-    kind: "merge_conflict", prNumber: 12, headSha: "new-head", branch: "breeze/fix-login-ab12", liveParent: "main", files: ["a.ts"],
-    publishedBy: "breeze", steps: "Rebase it in the Breeze chat that opened #12.",
-  };
-  const data = { stack: { id: "stack-1" }, repair, watch: openWatch };
-  const result = hostedToolResult({
-    content: [{ type: "text" as const, text: `${openWatch.message}\n\nStack stack-1 · attention${repairSummary(repair)}` }, { type: "text" as const, text: JSON.stringify(data) }],
-    structuredContent: data,
-  });
-  assert.equal((result.structuredContent!.repair as { publishedBy?: string }).publishedBy, "breeze");
-  assert.ok(result.content[0]!.text.endsWith(
-    '\nRepair #12 (merge_conflict). Files: a.ts. breeze/fix-login-ab12 is a Breeze branch on main: open_pull_request publishes it with single-parent commits only, so a merge commit cannot be published. Next: Rebase breeze/fix-login-ab12 without a merge commit and republish, or call cyclone_start with task "resolve_conflicts" for #12 and wait with cyclone_job.',
-  ), result.content[0]!.text);
 });
 
 test("hostedToolResult supplies actionable next_action across hosted attention repair kinds without local commands", () => {
