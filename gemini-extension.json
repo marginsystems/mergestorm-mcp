@@ -1,0 +1,13 @@
+{
+  "name": "mergestorm",
+  "version": "0.2.38",
+  "description": "Software factory for AI agents: Vortex issue and PR reviews, Cyclone auto-fixes, stacked PRs, bounded stack recovery, and merge queue.",
+  "mcpServers": {
+    "mergestorm": {
+      "httpUrl": "https://api.mergestorm.ai/api/v1/mcp",
+      "oauth": {
+        "enabled": true
+      }
+    }
+  }
+}

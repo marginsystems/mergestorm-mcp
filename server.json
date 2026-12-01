@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.marginsystems/mergestorm",
+  "title": "Mergestorm",
+  "description": "Software factory for AI agents: issue and PR reviews, auto-fixes, stacked PRs and a merge queue.",
+  "websiteUrl": "https://mergestorm.ai",
+  "repository": {
+    "url": "https://github.com/marginsystems/mergestorm-mcp",
+    "source": "github"
+  },
+  "version": "0.2.38",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "mergestorm-mcp",
+      "version": "0.2.38",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.mergestorm.ai/api/v1/mcp"
+    }
+  ]
+}
