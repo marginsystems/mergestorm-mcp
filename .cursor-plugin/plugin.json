@@ -1,0 +1,16 @@
+{
+  "$schema": "https://cursor.com/schemas/cursor-plugin/plugin.json",
+  "name": "mergestorm",
+  "displayName": "Mergestorm",
+  "description": "Software factory for AI agents: GitHub issue and PR reviews (Vortex), automated finding fixes (Cyclone), stacked PRs, bounded stack recovery, and a verified merge queue.",
+  "version": "0.2.40",
+  "publisher": "marginsystems",
+  "author": {
+    "name": "Mergestorm, Inc.",
+    "email": "contact@mergestorm.ai",
+    "url": "https://mergestorm.ai"
+  },
+  "homepage": "https://mergestorm.ai/docs#mcp",
+  "repository": "https://github.com/marginsystems/mergestorm-mcp",
+  "license": "MIT"
+}

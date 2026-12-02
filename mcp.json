@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mergestorm": {
+      "url": "https://api.mergestorm.ai/api/v1/mcp"
+    },
+    "mergestorm-stdio": {
+      "command": "npx",
+      "args": ["-y", "mergestorm-mcp"]
+    }
+  }
+}
