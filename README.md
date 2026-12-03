@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-Current release: `mergestorm-mcp@0.2.40` (requires `mergestorm >= 0.3.74`).
+Current release: `mergestorm-mcp@0.2.41` (requires `mergestorm >= 0.3.75`).
 
 Stdio MCP server for Mergestorm. Default core tools (30 on stdio; 26 on hosted): `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`.
 

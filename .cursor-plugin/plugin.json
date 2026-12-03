@@ -3,7 +3,7 @@
   "name": "mergestorm",
   "displayName": "Mergestorm",
   "description": "Software factory for AI agents: GitHub issue and PR reviews (Vortex), automated finding fixes (Cyclone), stacked PRs, bounded stack recovery, and a verified merge queue.",
-  "version": "0.2.40",
+  "version": "0.2.41",
   "publisher": "marginsystems",
   "author": {
     "name": "Mergestorm, Inc.",

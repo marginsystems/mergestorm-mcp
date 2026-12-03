@@ -11,7 +11,8 @@ import { describe,test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { MCP_SERVER_ICONS } from "./brand-icons.js";
-import { MCP_ALL_TOOL_NAMES, MCP_TOOL_NAMES } from "./server.js";
+import { configureStdioClientHeader } from "./index.js";
+import { MCP_ALL_TOOL_NAMES, MCP_SERVER_VERSION, MCP_TOOL_NAMES } from "./server.js";
 
 const STDIO_CONNECT_TIMEOUT_MS = 20_000;
 const STDIO_REQUEST_TIMEOUT_MS = 10_000;
@@ -235,11 +236,17 @@ describe("stdio", { concurrency: false }, () => {
   });
 
   test("stdio results preserve nulls and errors for structured and text-only clients", { timeout: stdioTestTimeout(5) }, async (t) => {
-    const requests: Array<{ method: string; url: string; body: unknown }> = [];
+    const requests: Array<{ method: string; url: string; body: unknown; client: string | undefined }> = [];
     const server = createServer(async (request, response) => {
       let text = "";
       for await (const chunk of request) text += chunk;
-      requests.push({ method: request.method!, url: request.url!, body: text ? JSON.parse(text) : null });
+      const rawClient = request.headers["x-mergestorm-client"];
+      requests.push({
+        method: request.method!,
+        url: request.url!,
+        body: text ? JSON.parse(text) : null,
+        client: typeof rawClient === "string" ? rawClient : undefined,
+      });
       response.setHeader("Content-Type", "application/json");
       if (request.url === "/api/v1/me") {
         response.end(JSON.stringify({ key: { prefix: "msk_test", name: null }, plan_key: null, plan_label_key: null, usage: null }));
@@ -294,10 +301,11 @@ describe("stdio", { concurrency: false }, () => {
         assert.equal(content[0]!.type, "text");
         assert.deepEqual(JSON.parse(content[1]!.text), result.structuredContent);
       }
+      const expectedClient = `mergestorm-mcp/${MCP_SERVER_VERSION}`;
       assert.deepEqual(requests, [
-        { method: "GET", url: "/api/v1/me", body: null },
-        { method: "PATCH", url: "/api/v1/stacks/stack-1", body: { autoReviewOverride: null, autoPatchOverride: null } },
-        { method: "PATCH", url: "/api/v1/settings", body: { auto_review_enabled: false } },
+        { method: "GET", url: "/api/v1/me", body: null, client: expectedClient },
+        { method: "PATCH", url: "/api/v1/stacks/stack-1", body: { autoReviewOverride: null, autoPatchOverride: null }, client: expectedClient },
+        { method: "PATCH", url: "/api/v1/settings", body: { auto_review_enabled: false }, client: expectedClient },
       ]);
     } finally {
       await client.close();
@@ -384,5 +392,29 @@ describe("build-output", { concurrency: false }, () => {
     assert.equal(source.match(/^#!\/usr\/bin\/env node$/gm)?.length, 1);
 
     await execFileAsync(process.execPath, ["--check", distEntry]);
+  });
+
+  test("configureStdioClientHeader falls back to fetch header injection when setDefaultClientHeader is absent", async () => {
+    const calls: Headers[] = [];
+    const target: { fetch: typeof globalThis.fetch } = {
+      fetch: async (_input, init) => {
+        calls.push(new Headers(init?.headers));
+        return new Response(null, { status: 200 });
+      },
+    };
+    configureStdioClientHeader("mergestorm-mcp/0.2.39", {}, target);
+
+    await target.fetch("https://api.example.test/api/v1/me", {
+      headers: { Authorization: "Bearer msk_test" },
+    });
+    assert.equal(calls[0]?.get("x-mergestorm-client"), "mergestorm-mcp/0.2.39");
+
+    await target.fetch("https://api.example.test/api/v1/me", {
+      headers: { Authorization: "Bearer msk_test", "X-Mergestorm-Client": "mergestorm-cli/0.3.74" },
+    });
+    assert.equal(calls[1]?.get("x-mergestorm-client"), "mergestorm-cli/0.3.74");
+
+    await target.fetch("https://public.example.test/status");
+    assert.equal(calls[2]?.get("x-mergestorm-client"), null);
   });
 });

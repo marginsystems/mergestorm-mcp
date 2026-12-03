@@ -1,6 +1,6 @@
 {
   "name": "mergestorm",
-  "version": "0.2.40",
+  "version": "0.2.41",
   "description": "Software factory for AI agents: Vortex issue and PR reviews, Cyclone auto-fixes, stacked PRs, bounded stack recovery, and merge queue.",
   "mcpServers": {
     "mergestorm": {

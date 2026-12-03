@@ -9,6 +9,7 @@ import {
   MCP_HOSTED_SERVER_INSTRUCTIONS,
   MCP_HOSTED_TOOL_NAMES,
   MCP_SERVER_INSTRUCTIONS,
+  MCP_SERVER_VERSION,
   MCP_TOOLS_HEADER,
   handleHostedMcpRequest,
   resolveHostedToolGroups,
@@ -19,9 +20,14 @@ const CALLER_KEY = "msk_live_caller_aaaaaaaaaaaaaaaaaaaa";
 const ENV_KEY = "msk_live_process_env_bbbbbbbbbbbbbbbb";
 
 async function fakeApi(t: { after: (fn: () => Promise<void> | void) => void }) {
-  const seen: { url: string; authorization: string | undefined }[] = [];
+  const seen: { url: string; authorization: string | undefined; client: string | undefined }[] = [];
   const server = createServer((request: IncomingMessage, response) => {
-    seen.push({ url: request.url!, authorization: request.headers.authorization });
+    const rawClient = request.headers["x-mergestorm-client"];
+    seen.push({
+      url: request.url!,
+      authorization: request.headers.authorization,
+      client: typeof rawClient === "string" ? rawClient : undefined,
+    });
     response.setHeader("Content-Type", "application/json");
     if (request.headers.authorization !== `Bearer ${CALLER_KEY}`) {
       response.statusCode = 401;
@@ -69,7 +75,11 @@ test("hosted whoami answers as the calling key, never the process MERGESTORM_API
   assert.equal(data.key_prefix, "msk_live_call");
   assert.equal(data.api_base, null);
   assert.equal(data.config_path, null);
-  assert.deepEqual(api.seen, [{ url: "/api/v1/me", authorization: `Bearer ${CALLER_KEY}` }]);
+  assert.deepEqual(api.seen, [{
+    url: "/api/v1/me",
+    authorization: `Bearer ${CALLER_KEY}`,
+    client: `mergestorm-mcp-hosted/${MCP_SERVER_VERSION}`,
+  }]);
 });
 
 test("hosted endpoint lists every tool except the ones that read the local workspace", async (t) => {

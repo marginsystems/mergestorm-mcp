@@ -1,5 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { createMergestormMcpServer, parseMcpToolGroups, type McpToolGroup } from "./server.js";
+import { MCP_SERVER_VERSION, createMergestormMcpServer, parseMcpToolGroups, type McpToolGroup } from "./server.js";
 
 export {
   MCP_ALL_HOSTED_TOOL_NAMES,
@@ -47,7 +47,12 @@ export async function handleHostedMcpRequest(request: Request, caller: HostedMcp
     hosted: true,
     chatId: caller.chatId ?? null,
     includeTools: caller.includeTools ?? resolveHostedToolGroups(request),
-    config: { apiKey: caller.apiKey, apiBase: caller.apiBase, ignoreEnv: true },
+    config: {
+      apiKey: caller.apiKey,
+      apiBase: caller.apiBase,
+      ignoreEnv: true,
+      client: `mergestorm-mcp-hosted/${MCP_SERVER_VERSION}`,
+    },
   });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
