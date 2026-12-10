@@ -34,7 +34,7 @@ export type ReviewSubmitInput = {
   base?: string;
   head?: string;
   diff?: string;
-  swarm?: "off" | "normal" | "max";
+  swarm?: "off" | "on" | "normal" | "max";
   router?: string;
   specialists?: string[];
   context?: string;
@@ -129,7 +129,7 @@ export async function reviewSubmit(
   });
 
   const submitted = await submitReview(resolved, collected, {
-    swarm: input.swarm,
+    swarm: input.swarm === undefined ? undefined : input.swarm === "off" ? "off" : "max",
     context: extras.context,
     contextFiles: extras.contextFiles,
     idempotencyKey: input.idempotency_key,

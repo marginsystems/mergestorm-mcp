@@ -25,6 +25,7 @@ export const stackWaitSchema = {
   bounce_id: z.string().nullable().optional(),
   ci_failure_seen: z.string().nullable().optional(),
   ci_pending_seen: z.string().nullable().optional(),
+  queue_stalled_seen: z.string().nullable().optional(),
 };
 
 export type StackWaitInput = {
@@ -35,6 +36,7 @@ export type StackWaitInput = {
   bounce_id?: string | null;
   ci_failure_seen?: string | null;
   ci_pending_seen?: string | null;
+  queue_stalled_seen?: string | null;
 };
 
 export function repairSummary(repair: StackRepairHint | null | undefined): string {
@@ -115,7 +117,7 @@ function hostedRepairNextAction(repair: StackRepairHint): string {
     case "members_remaining":
       return "Close, retarget, or adopt the extra PR on the unit branch before queueing the land PR.";
     case "queue_stalled":
-      return "Inspect queue_status and report the stalled merge queue entry to the human.";
+      return "Inspect queue_status and report the stalled merge queue entry to the human, then call stack_wait with the returned cursor (queue_stalled_seen) so the same stall is not reported again for 45 minutes.";
     case "vortex_skipped":
       return "Enable Vortex review on this repository or start a review with review_start_pr.";
     case "ci_pending":
@@ -177,6 +179,7 @@ function stackWaitStatusLine(envelope: StackWatchEnvelope, hosted: boolean): str
     ...(envelope.cursor.bounceId !== undefined ? [`bounce_id ${JSON.stringify(envelope.cursor.bounceId)}`] : []),
     ...(envelope.cursor.ciFailureSeen !== undefined ? [`ci_failure_seen ${JSON.stringify(envelope.cursor.ciFailureSeen)}`] : []),
     ...(envelope.cursor.ciPendingSeenAt !== undefined ? [`ci_pending_seen ${JSON.stringify(envelope.cursor.ciPendingSeenAt)}`] : []),
+    ...(envelope.cursor.queueStalledSeenAt !== undefined ? [`queue_stalled_seen ${JSON.stringify(envelope.cursor.queueStalledSeenAt)}`] : []),
   ];
   const background = hosted ? "" : `only with a confirmed host notification that resumes this task, run ${stackWatchBackgroundCommand(envelope.stackId, envelope.cursor)} as a background command and end your turn; otherwise `;
   return `${base} · watch not finished: ${background}call stack_wait again with timeout_s 45 and the same cursor: ${selectors.join(", ")}`;
@@ -191,7 +194,7 @@ export async function stackWait(
   const config = cfg ?? await loadConfig();
   const cursor: StackWatchCursor | undefined =
     args.enrolled_head_sha !== undefined || args.after_finished_at !== undefined || args.bounce_id !== undefined ||
-    args.ci_failure_seen !== undefined || args.ci_pending_seen !== undefined
+    args.ci_failure_seen !== undefined || args.ci_pending_seen !== undefined || args.queue_stalled_seen !== undefined
       ? {
           stackId: args.stack_id,
           enrolledHeadSha: args.enrolled_head_sha ?? null,
@@ -199,6 +202,7 @@ export async function stackWait(
           ...(args.bounce_id !== undefined ? { bounceId: args.bounce_id } : {}),
           ...(args.ci_failure_seen !== undefined ? { ciFailureSeen: args.ci_failure_seen } : {}),
           ...(args.ci_pending_seen !== undefined ? { ciPendingSeenAt: args.ci_pending_seen } : {}),
+          ...(args.queue_stalled_seen !== undefined ? { queueStalledSeenAt: args.queue_stalled_seen } : {}),
         }
       : undefined;
   let envelope: StackWatchEnvelope;

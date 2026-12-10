@@ -149,7 +149,7 @@ describe("stdio", { concurrency: false }, () => {
       assert.match(stackWait.description ?? "", /failed means no snapshot was read/);
       assert.deepEqual(stackWait.inputSchema.required, ["stack_id"]);
       assert.deepEqual(Object.keys(stackWait.inputSchema.properties ?? {}).sort(),
-        ["after_finished_at", "bounce_id", "ci_failure_seen", "ci_pending_seen", "enrolled_head_sha", "stack_id", "timeout_s"]);
+        ["after_finished_at", "bounce_id", "ci_failure_seen", "ci_pending_seen", "enrolled_head_sha", "queue_stalled_seen", "stack_id", "timeout_s"]);
       const timeout = stackWait.inputSchema.properties?.timeout_s as { default: number; maximum: number };
       assert.equal(timeout.default, 45);
       assert.equal(timeout.maximum, 45);

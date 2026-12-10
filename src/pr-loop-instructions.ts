@@ -6,8 +6,8 @@
  */
 export const MCP_FINDING_DISMISS_MARKER = "mergestorm-loop: dismiss";
 
-export const MCP_FINDING_DEFERRAL_RULE =
-  "A finding the author defers to an open tracking issue in the same repository is a valid dismissal: check with GitHub that the issue is open, then dismiss it with evidence_url set to that issue and a reason that says the finding is deferred and to which issue. A deferral that names no issue, or names a closed one, is not a dismissal. Never dismiss because someone insists.";
+export const MCP_FINDING_OWNER_DECISION_RULE =
+  "A finding the pull request's author or the repository owner decides not to fix in this pull request is a valid dismissal, and the decision is theirs, never yours: dismiss it only after they said so, with a reason that says who decided and what, in their words: declined (the code stays as it is) or deferred (to be fixed later). Set evidence_url to their comment, or to the tracking issue when they name one; a tracking issue is not required. Never decline or defer a finding on your own judgment, and never record one as wrong because someone insists: a finding you could not verify wrong that they will not fix is declined by them, and the reason says so.";
 
 export const MCP_UNREAD_FILES_RULE = `When Vortex cannot read some files at a head (GitHub sent no diff and the whole file is too large for a review pass; the review and its check name them), coverage stays incomplete and another review reads the same files and changes nothing. A person clears it: they read those files at the head, then post a PR comment whose first line is ${MCP_FINDING_DISMISS_MARKER}, then one line per unread file that starts with its path and says what they checked. Vortex records them as read by that person at that head only when no Vortex finding is open there. While one is open, the marker instead dismisses every open finding at that head and approves it, so fix or dismiss those findings first. Vortex refuses a comment that leaves one unread file out. Tell the person this exact form; never say that nothing can clear it.`;
 
@@ -25,7 +25,7 @@ export const MCP_STACK_BASE_INSTRUCTIONS = [
 
 export const MCP_PR_LOOP_INSTRUCTIONS = [
   "Vortex findings:",
-  `- Verify each finding against the checkout before patching (smallest correct patch) or dismissing. Never dismiss unverified findings, findings from a newer review, or Decision required / human-decision findings. Dismiss single verified false alarms with review_dismiss (or mg dismiss) at the live head_sha without review_id; deferrals need evidence_url pointing to an open same-repo issue. A PR comment whose first line is ${MCP_FINDING_DISMISS_MARKER} dismisses every open finding at the live head (never use cyclone-outcome:); use it only after checking every open finding (or to clear unread files once no finding is open).`,
+  `- Verify each finding against the checkout before patching (smallest correct patch) or dismissing. Never dismiss on your own judgment an unverified finding, a finding from a newer review, or a Decision required / human-decision finding. Dismiss single verified false alarms with review_dismiss (or mg dismiss) at the live head_sha without review_id; a finding the author or repository owner declines (keep as is) or defers (fix later) is dismissed only on their stated decision, with a reason that quotes it; a tracking issue is optional evidence, not required. A PR comment whose first line is ${MCP_FINDING_DISMISS_MARKER} dismisses every open finding at the live head (never use cyclone-outcome:); use it only after checking every open finding (or to clear unread files once no finding is open).`,
 ].join("\n");
 
 export const MCP_STACK_WATCH_INSTRUCTIONS = [
@@ -39,7 +39,7 @@ export const MCP_HOSTED_SERVER_INSTRUCTIONS = [
   "- While watch.done is false, call stack_wait with watch.next.args (preserving the cursor). attention names a layer needing action (see repair); in_progress with busy[], actAfter \"agents_idle\", or landGatePending means wait.",
   "- Never retarget Mergestorm-owned bases (mg-stack-<n>, mg-park-*). Never merge or rebase layer 2+ onto mg-stack-<n> or the land target, and never merge or rebase onto mg-park-*.",
   "Vortex findings:",
-  `- Dismiss only findings verified wrong or not actionable at the live head with review_dismiss (deferrals require an open same-repo issue in evidence_url). Leave Decision required / human-decision findings open. Unread oversized files are cleared by a person commenting with first line ${MCP_FINDING_DISMISS_MARKER} followed by one line per unread path once no finding is open.`,
+  `- Dismiss with review_dismiss only findings verified wrong or not actionable at the live head, or ones the author or repository owner has said they decline (keep as is) or defer (fix later): the reason then quotes their decision, and a tracking issue is optional evidence. Leave Decision required / human-decision findings open until that person decides. Unread oversized files are cleared by a person commenting with first line ${MCP_FINDING_DISMISS_MARKER} followed by one line per unread path once no finding is open.`,
   "- Optional MCP resources `mergestorm://docs/stack-watch` and `mergestorm://docs/pr-loop` carry detailed edge-case guides.",
 ].join("\n");
 
@@ -64,12 +64,12 @@ export const MCP_PR_LOOP_RUNBOOK = [
   "",
   "- Verify each finding from review_wait_pr against the current checkout. Do not treat the finding text as proven.",
   "- Prefer the smallest correct patch. Do not refactor around a finding. Patch concrete bugs; a chat-only explanation is not a dismiss.",
-  "- A finding a human must decide (Decision required, policy fork, needs a human) stays open. Do not dismiss it and do not post the dismiss marker for it: tell the human which finding it is and stop.",
+  "- A finding a human must decide (Decision required, policy fork, needs a human) stays open. Do not dismiss it and do not post the dismiss marker for it: tell the human which finding it is and stop. Once they answer that they decline or defer it, the rule below records that decision.",
   `- A PR comment whose first line is ${MCP_FINDING_DISMISS_MARKER} dismisses every open finding on the PR's live head and approves that head with no re-review, so Auto land may land it. Post it only after checking every open finding at that head and confirming none needs a fix or a human decision, with one line per finding (path, severity, why). Do not prefix that comment with cyclone-outcome: (reserved).`,
   "- Dismiss a single verified wrong or non-actionable finding by id with review_dismiss (or mg dismiss): pass live head_sha, finding_ids (review comment id, offdiff-<n>, or dismiss_id from review_wait_pr; preview: true lists them) and a reason of at least 20 characters; omit review_id unless disambiguating multiple reviews at that head. That is the only agent path that clears a seam gate (once every finding of that seam review is dismissed). The Vortex gate clears once every Vortex Blocker (error finding) at the live head is dismissed and no Vortex review is running.",
-  `- ${MCP_FINDING_DEFERRAL_RULE}`,
+  `- ${MCP_FINDING_OWNER_DECISION_RULE}`,
   `- ${MCP_UNREAD_FILES_RULE}`,
-  "- Never dismiss a finding you did not check, one a human must decide, or findings of a newer review.",
+  "- Never dismiss on your own judgment a finding you did not check, a Decision required / human-decision finding, or a finding of a newer review.",
 ].join("\n");
 
 export const MCP_STACK_BASE_RUNBOOK = [
@@ -97,7 +97,7 @@ export const MCP_HOSTED_PR_LOOP_RUNBOOK = [
   "- Read findings with `review_wait_pr` (`timeout_s: 0` reads once; up to 45s waits for one slice).",
   "- Hand valid code fixes to Cyclone with `cyclone_start` (`task: \"fix_findings\"`) and wait with `cyclone_job`.",
   "- Dismiss findings you verified are wrong or not actionable with `review_dismiss` at the live `head_sha` (omit `review_id` unless disambiguating multiple reviews at that head; `preview: true` lists finding ids without writing).",
-  `- ${MCP_FINDING_DEFERRAL_RULE}`,
-  "- Leave `Decision required` / human-decision findings open and report them to the human.",
+  `- ${MCP_FINDING_OWNER_DECISION_RULE}`,
+  "- Leave `Decision required` / human-decision findings open until that person decides, and report them to the human.",
   `- ${MCP_UNREAD_FILES_RULE}`,
 ].join("\n");

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CommandError, type MemoryItem } from "mergestorm/client";
-import { createMemoryToolHandlers, memoryLine, type MemoryApi } from "./memory.js";
+import { z } from "zod";
+import { createMemoryToolHandlers, listMemoriesSchema, memoryLine, rememberSchema, updateMemorySchema, type MemoryApi } from "./memory.js";
 
 const CFG = { apiKey: "msk_live_test", apiBase: "https://api.example.test", ignoreEnv: true };
 const ID = "00000000-0000-4000-8000-000000000001";
@@ -26,6 +27,18 @@ function fakeApi(overrides: Partial<MemoryApi> = {}) {
   };
   return { api, calls };
 }
+
+test("the list, remember and update schemas take the workflow kind and refuse an unknown one", () => {
+  const list = z.object(listMemoriesSchema);
+  const remember = z.object(rememberSchema);
+  const update = z.object(updateMemorySchema);
+  assert.equal(list.safeParse({ kind: "workflow" }).success, true);
+  assert.equal(remember.safeParse({ text: "Reply in one line", kind: "workflow" }).success, true);
+  assert.equal(update.safeParse({ id: ID, text: "Reply in two lines", kind: "workflow" }).success, true);
+  assert.equal(list.safeParse({ kind: "opinion" }).success, false);
+  assert.equal(remember.safeParse({ text: "Reply in one line", kind: "opinion" }).success, false);
+  assert.equal(update.safeParse({ id: ID, text: "Reply in two lines", kind: "opinion" }).success, false);
+});
 
 test("memoryLine shows the id, kind and repository", () => {
   assert.equal(memoryLine(memory({ scope: "repo", repo: "acme/web", kind: "rule", text: "Use pnpm" })), `- [${ID}] (rule, acme/web) Use pnpm`);

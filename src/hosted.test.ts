@@ -130,7 +130,7 @@ test("hosted endpoint sends instructions for an agent with no checkout and no mg
     /attention names a layer needing action/,
     /in_progress with busy\[\], actAfter "agents_idle", or landGatePending means wait/,
     /Never retarget Mergestorm-owned bases \(mg-stack-<n>, mg-park-\*\)/,
-    /Dismiss only findings verified wrong or not actionable at the live head with review_dismiss/,
+    /Dismiss with review_dismiss only findings verified wrong or not actionable at the live head, or ones the author or repository owner has said they decline/,
     /Leave Decision required \/ human-decision findings open/,
     /mergestorm-loop: dismiss/,
     /mergestorm:\/\/docs\/stack-watch/,
@@ -152,7 +152,9 @@ test("hosted tool descriptions are short, say what comes back, and carry no loca
     assert.ok((byName.get(name)?.description ?? "").length <= 800, `${name}: ${byName.get(name)?.description?.length}`);
   }
   assert.match(byName.get("stack_wait")!.description!, /watch\.done true means stop/);
-  assert.match(byName.get("review_dismiss")!.description!, /evidence_url set to an open tracking issue/);
+  assert.match(byName.get("review_dismiss")!.description!, /or ones the author or repository owner declined \(keep as is\) or deferred \(fix later\)/);
+  assert.match(byName.get("review_dismiss")!.description!, /For an owner decision the reason quotes it; evidence_url \(their comment or a tracking issue\) is optional\./);
+  assert.doesNotMatch(byName.get("review_dismiss")!.description!, /require/i);
   const timeout = (name: string) => (byName.get(name)!.inputSchema.properties as Record<string, { maximum?: number }>).timeout_s;
   assert.equal(timeout("stack_wait")?.maximum, 45);
   assert.equal(timeout("review_wait_pr")?.maximum, 45);

@@ -60,6 +60,16 @@ test("#8171: stack_wait passes ci_pending_seen through as the cursor's reminder 
   } });
 });
 
+test("stack_wait passes queue_stalled_seen through and echoes it in the next cursor", async () => {
+  const seenAt = "2026-12-10T14:18:23.000Z";
+  const result = await stackWait({ stack_id: "stack-1", queue_stalled_seen: seenAt }, {}, { pollStackWatch: async (_cfg, _id, opts) => {
+    assert.deepEqual(opts?.cursor, { stackId: "stack-1", enrolledHeadSha: null, queueStalledSeenAt: seenAt });
+    return { ...envelope, status: "in_progress" as const, blocker: null, cursor: { ...envelope.cursor, queueStalledSeenAt: seenAt } };
+  } });
+  assert.match(JSON.stringify(result), /queue_stalled_seen/);
+  assert.match(JSON.stringify(result), /--queue-stalled-seen 2026-12-10T14:18:23.000Z/);
+});
+
 test("stack_wait defaults to 45 seconds and lets the poller enroll a fresh cursor", async () => {
   await stackWait({ stack_id: "stack-1" }, {}, { pollStackWatch: async (_cfg, _id, opts) => {
     assert.equal(opts?.timeoutMs, 45_000);

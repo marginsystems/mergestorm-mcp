@@ -8,12 +8,12 @@
     "url": "https://github.com/marginsystems/mergestorm-mcp",
     "source": "github"
   },
-  "version": "0.2.41",
+  "version": "0.2.42",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "mergestorm-mcp",
-      "version": "0.2.41",
+      "version": "0.2.42",
       "transport": {
         "type": "stdio"
       }

@@ -184,6 +184,9 @@ describe("handlers", { concurrency: false }, () => {
       const issueCreate = tools.find((t) => t.name === "issue_create");
       assert.match(issueCreate?.description ?? "", /issue_review_wait reports whether the issue is approved\./);
       assert.doesNotMatch(issueCreate?.description ?? "", /refuses a pull request/);
+      const reviewStartPr = tools.find((t) => t.name === "review_start_pr");
+      assert.match(reviewStartPr?.description ?? "", /metered by usage/);
+      assert.doesNotMatch(reviewStartPr?.description ?? "", /1 standard credit/);
     } finally {
       await client.close();
       await server.close();
@@ -201,8 +204,8 @@ describe("handlers", { concurrency: false }, () => {
       const tool = tools.find((t) => t.name === "review_submit");
       assert.ok(tool);
       const props = tool.inputSchema.properties as Record<string, { enum?: string[]; description?: string }>;
-      assert.deepEqual(props.swarm?.enum, ["off", "normal", "max"]);
-      assert.match(props.swarm?.description ?? "", /2 credits/);
+      assert.deepEqual(props.swarm?.enum, ["off", "on", "normal", "max"]);
+      assert.match(props.swarm?.description ?? "", /older names for on/);
       assert.match(props.router?.description ?? "", /^Ignored\./);
       assert.match(props.specialists?.description ?? "", /^Ignored\./);
       assert.equal(props.router?.enum, undefined);

@@ -301,19 +301,21 @@ describe("review-write", { concurrency: false }, () => {
       }
     });
 
-    test("review_submit sends swarm and drops the retired router and specialists inputs", async () => {
+    test("review_submit sends swarm on as max, an older normal as max, and drops the retired router and specialists inputs", async () => {
       const f = await repoWithReviewDiff("mcp-swarm-");
       process.env.MERGESTORM_SANDBOX_ROOT = f.root;
       try {
         const mock = mockReviewFetch([
           { status: 202, body: { job_id: "job_swarm", status: "queued", swarm_mode: "max", swarm_models: [] } },
+          { status: 202, body: { job_id: "job_plain", status: "queued" } },
+          { status: 202, body: { job_id: "job_older", status: "queued" } },
         ]);
         const result = await reviewSubmit(
           {
             cwd: f.repo,
             base: "main",
             wait: false,
-            swarm: "max",
+            swarm: "on",
             router: "manual",
             specialists: ["governance", "seam"],
           },
@@ -328,6 +330,8 @@ describe("review-write", { concurrency: false }, () => {
         assert.deepEqual(result.data.swarm_models, []);
         await reviewSubmit({ cwd: f.repo, base: "main", wait: false }, cfg);
         assert.equal("swarm" in (mock.posts()[1] as Record<string, unknown>), false);
+        await reviewSubmit({ cwd: f.repo, base: "main", wait: false, swarm: "normal" }, cfg);
+        assert.equal((mock.posts()[2] as Record<string, unknown>).swarm, "max");
       } finally {
         await rm(f.root, { recursive: true, force: true });
         delete process.env.MERGESTORM_SANDBOX_ROOT;

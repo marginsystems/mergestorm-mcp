@@ -54,7 +54,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.41";
+export const MCP_SERVER_VERSION = "0.2.42";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -300,9 +300,9 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
         head: z.string().optional(),
         diff: z.string().optional(),
         swarm: z
-          .enum(["off", "normal", "max"])
+          .enum(["off", "on", "normal", "max"])
           .optional()
-          .describe("off (1 credit), normal (2 credits), max (3 credits); omit for account default."),
+          .describe("on enables Swarm mode, off runs a standard review; both are charged by usage. normal and max are older names for on. Omit for the account default."),
         router: z.string().optional().describe("Ignored. Use swarm instead."),
         specialists: z.array(z.string()).optional().describe("Ignored. Use swarm instead."),
         context: z.string().optional(),
@@ -349,8 +349,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Wait for GitHub PR Vortex review",
       description: hosted
-        ? "Read or wait (up to 45s; 0 reads once) for the Vortex pass on a GitHub PR (head SHA + pass). Pass after_sha for a pushed head and after_pass only for a newer pass on the same head. Returns verdict, findings, dismiss_ids, or in_progress/none."
-        : "Read or wait (default 45s slice; 0 reads once, returns not_found if absent) for a PR's Vortex pass (head SHA + pass). Pass after_sha for a pushed head; pass after_pass only for a newer pass on the same head and keep it fixed across retries. Returns verdict, findings, dismiss_ids, or in_progress/none.",
+        ? "Read or wait (up to 45s; 0 reads once) for the Vortex pass on a GitHub PR (head SHA + pass). Pass after_sha for a pushed head and after_pass only for a newer pass on the same head. Returns verdict, findings, dismiss_ids, or in_progress/none. A finding with ownerDecision, and its dismiss_ids entry with owner_decision, is covered by an owner decision and needs no action."
+        : "Read or wait (default 45s slice; 0 reads once, returns not_found if absent) for a PR's Vortex pass (head SHA + pass). Pass after_sha for a pushed head; pass after_pass only for a newer pass on the same head and keep it fixed across retries. Returns verdict, findings, dismiss_ids, or in_progress/none. A finding with ownerDecision, and its dismiss_ids entry with owner_decision, is covered by an owner decision and needs no action.",
       inputSchema: {
         owner: z.string().min(1),
         repo: z.string().min(1),
@@ -386,7 +386,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Dismiss Vortex findings",
       description:
-        "Audited dismissal of verified wrong/non-actionable Vortex findings at the PR's live head_sha. Pass finding_ids (comment id, offdiff-<n>, or dismiss_id; preview: true lists them) or scope \"review\", plus reason (>=20 chars); omit review_id unless disambiguating multiple reviews. Deferrals require evidence_url set to an open tracking issue. Returns gate status and stack watch.",
+        "Audited dismissal of Vortex findings at the PR's live head_sha: ones verified wrong/non-actionable, or ones the author or repository owner declined (keep as is) or deferred (fix later). Pass finding_ids (comment id, offdiff-<n>, or dismiss_id; preview: true lists them) or scope \"review\", plus reason (>=20 chars); omit review_id unless disambiguating multiple reviews. For an owner decision the reason quotes it; evidence_url (their comment or a tracking issue) is optional. Returns gate status and stack watch.",
       inputSchema: {
         owner: z.string().min(1),
         repo: z.string().min(1),
@@ -421,7 +421,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Start Vortex review",
       description:
-        "Start a Vortex review on an open PR (1 standard credit). Optional head_sha must match live head; read results with review_wait_pr.",
+        "Start a Vortex review on an open PR (metered by usage). Optional head_sha must match live head; read results with review_wait_pr.",
       inputSchema: { ...prInput, head_sha: z.string().regex(/^[0-9a-fA-F]{7,40}$/).optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },

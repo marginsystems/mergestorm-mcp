@@ -27,7 +27,7 @@ export const MCP_STDIO_RESOURCES: readonly McpDocResource[] = [
     name: "pr-loop-runbook",
     uri: "mergestorm://docs/pr-loop",
     title: "PR loop & finding dismissal runbook",
-    description: "Detailed Vortex finding verification, review_dismiss, deferral, and unread-file rules.",
+    description: "Detailed Vortex finding verification, review_dismiss, owner-decision, and unread-file rules.",
     text: MCP_PR_LOOP_RUNBOOK,
   },
   {
@@ -51,7 +51,7 @@ export const MCP_HOSTED_RESOURCES: readonly McpDocResource[] = [
     name: "pr-loop-runbook",
     uri: "mergestorm://docs/pr-loop",
     title: "Hosted Vortex findings guide",
-    description: "Hosted review_wait_pr, review_dismiss, deferral, and unread-file rules.",
+    description: "Hosted review_wait_pr, review_dismiss, owner-decision, and unread-file rules.",
     text: MCP_HOSTED_PR_LOOP_RUNBOOK,
   },
 ];
