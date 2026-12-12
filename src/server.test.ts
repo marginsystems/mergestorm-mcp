@@ -110,6 +110,7 @@ describe("handlers", { concurrency: false }, () => {
     cyclone_patch_unverified_languages: false,
     vortex_seam_specialist_enabled: true,
     vortex_governance_specialist_enabled: false,
+    vortex_swarm_mode: "off",
     auto_land_default: false,
     auto_land_settle_seconds: 60,
     merge_queue_batch_enabled: false,
@@ -292,7 +293,7 @@ describe("handlers", { concurrency: false }, () => {
     originalApiKey = process.env.MERGESTORM_API_KEY;
     process.env.MERGESTORM_API_KEY = cfg.apiKey;
     originalFetch ??= globalThis.fetch;
-    const patch = { ignored_bot_logins: ["renovate"], vortex_findings_check: "failure", vortex_bot_skip_check: "neutral", cyclone_patch_failure_check: "neutral" };
+    const patch = { ignored_bot_logins: ["renovate"], vortex_findings_check: "failure", vortex_bot_skip_check: "neutral", cyclone_patch_failure_check: "neutral", vortex_swarm_mode: "on" };
     globalThis.fetch = async (_input, init) => {
       assert.deepEqual(JSON.parse(String(init?.body)), patch);
       return Response.json({ ...settingsBody, ...patch });
@@ -306,11 +307,13 @@ describe("handlers", { concurrency: false }, () => {
       const result = await client.callTool({ name: "settings_set", arguments: patch });
       assert.ok(!result.isError);
       assert.deepEqual(result.structuredContent, { ...settingsBody, ...patch });
-      for (const key of ["cyclone_connected", "github_connected"]) {
+      for (const key of ["cyclone_connected", "github_connected", "vortex_swarm_allowed"]) {
         const rejected = await client.callTool({ name: "settings_set", arguments: { ...patch, [key]: true } });
         assert.equal(rejected.isError, true);
         assert.match(JSON.stringify(rejected.content), /read-only/);
       }
+      const olderName = await client.callTool({ name: "settings_set", arguments: { vortex_swarm_mode: "max" } });
+      assert.equal(olderName.isError, true);
     } finally {
       await client.close();
       await server.close();

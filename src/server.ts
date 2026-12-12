@@ -54,7 +54,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.42";
+export const MCP_SERVER_VERSION = "0.2.43";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -833,7 +833,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Get settings",
       description:
-        "Read account automation, merge queue, issue review, Cyclone connection, and stacks_ready settings.",
+        "Read account automation, Swarm mode, merge queue, issue review, Cyclone connection, and stacks_ready settings.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async () => {
@@ -850,7 +850,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Update settings",
       description:
-        "Update writable account settings (at least one key required). cyclone_connected and github_connected are read-only and reject the call.",
+        "Update writable account settings (at least one key required). vortex_swarm_mode on runs the account's pull request reviews in Swarm mode and needs a paid plan. cyclone_connected, github_connected and vortex_swarm_allowed are read-only and reject the call.",
       inputSchema: {
         ...Object.fromEntries(
           BEARER_SETTINGS.map((row) => [row.key,
@@ -865,6 +865,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
         ),
         cyclone_connected: z.boolean().optional().describe("Read-only."),
         github_connected: z.boolean().optional().describe("Read-only."),
+        vortex_swarm_allowed: z.boolean().optional().describe("Read-only."),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },

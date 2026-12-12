@@ -13,6 +13,7 @@ import type { ToolPayload } from "./types.js";
 const SETTINGS_READ_ONLY_KEYS = [
   "cyclone_connected",
   "github_connected",
+  "vortex_swarm_allowed",
 ] as const;
 
 /**

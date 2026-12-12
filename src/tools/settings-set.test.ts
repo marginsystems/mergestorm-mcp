@@ -39,6 +39,7 @@ describe("handlers", { concurrency: false }, () => {
     cyclone_patch_unverified_languages: false,
     vortex_seam_specialist_enabled: true,
     vortex_governance_specialist_enabled: false,
+    vortex_swarm_mode: "off",
     auto_land_default: false,
     auto_land_settle_seconds: 60,
     merge_queue_batch_enabled: false,
@@ -53,7 +54,7 @@ describe("handlers", { concurrency: false }, () => {
   test("settings_set PATCHes only the provided writable keys", async () => {
     const rows: ReadonlyArray<{
       input: Record<string, unknown>;
-      body: Record<string, boolean>;
+      body: Record<string, boolean | string>;
       summary?: string;
     }> = [
       {
@@ -81,6 +82,14 @@ describe("handlers", { concurrency: false }, () => {
       {
         input: { auto_land_default: true },
         body: { auto_land_default: true },
+      },
+      {
+        input: { vortex_swarm_mode: "on" },
+        body: { vortex_swarm_mode: "on" },
+      },
+      {
+        input: { vortex_swarm_mode: "off" },
+        body: { vortex_swarm_mode: "off" },
       },
     ];
 
@@ -117,7 +126,7 @@ describe("handlers", { concurrency: false }, () => {
   });
 
   test("settings_set rejects read-only keys", async () => {
-    for (const key of ["cyclone_connected", "github_connected"]) {
+    for (const key of ["cyclone_connected", "github_connected", "vortex_swarm_allowed"]) {
       await assert.rejects(
         () => settingsSet({ [key]: false }, cfg),
         (err: unknown) =>
