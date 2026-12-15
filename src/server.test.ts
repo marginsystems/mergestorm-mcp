@@ -169,6 +169,48 @@ describe("handlers", { concurrency: false }, () => {
     }
   });
 
+  test("every tool with inputs lists them as a closed object, and a call that sends an unknown one runs without it", async () => {
+    mockFetch(404, { error: "not_found" });
+    for (const hosted of [false, true]) {
+      const server = createMergestormMcpServer({ hosted, chatId: null, includeTools: "all", config: { apiKey: "msk_live_x", apiBase: "https://api.example.test", ignoreEnv: true } });
+      const client = new Client({ name: "closed-input-test", version: "1.0.0" });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      try {
+        await server.connect(serverTransport);
+        await client.connect(clientTransport);
+        const { tools } = await client.listTools();
+        const withInputs = tools.filter((tool) => Object.keys(tool.inputSchema.properties ?? {}).length > 0);
+        assert.ok(withInputs.length > 20);
+        for (const tool of withInputs) assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
+        const result = await client.callTool({ name: "stack_status", arguments: { stack_id: "s1", not_an_input: true } });
+        assert.doesNotMatch(JSON.stringify(result.content), /Invalid arguments|validation|not_an_input/i);
+        assert.match(JSON.stringify(result.content), /exit_code/);
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    }
+  });
+
+  test("cyclone_job takes any id written as a UUID, not only RFC 9562 versions", async () => {
+    mockFetch(200, { dispatch_id: "11111111-1111-1111-1111-111111111111", owner: "acme", repo: "app", state: "completed" });
+    const server = createMergestormMcpServer({ chatId: null, config: { apiKey: "msk_live_x", apiBase: "https://api.example.test", ignoreEnv: true } });
+    const client = new Client({ name: "lenient-id-test", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const taken = await client.callTool({ name: "cyclone_job", arguments: { dispatch_id: "11111111-1111-1111-1111-111111111111", timeout_s: 0 } });
+      assert.doesNotMatch(JSON.stringify(taken.content), /Invalid arguments|validation/i);
+      const refused = await client.callTool({ name: "cyclone_job", arguments: { dispatch_id: "not-an-id", timeout_s: 0 } });
+      assert.equal(refused.isError, true);
+      assert.match(JSON.stringify(refused.content), /dispatch_id/);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   test("hosted tool descriptions state facts about Mergestorm instead of directing GitHub actions", async () => {
     const server = createMergestormMcpServer({ hosted: true, chatId: null, config: { apiKey: "msk_live_x", apiBase: "http://127.0.0.1:1", ignoreEnv: true } });
     const client = new Client({ name: "directory-directive-test", version: "1.0.0" });

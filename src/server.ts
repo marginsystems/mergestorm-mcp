@@ -54,7 +54,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.43";
+export const MCP_SERVER_VERSION = "0.2.45";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -202,6 +202,11 @@ export type MergestormMcpServerOptions = {
 
 const HOSTED_WAIT_MAX_S = 45;
 
+function listedAsClosedObject(input: Record<string, unknown> | z.ZodObject): z.ZodObject {
+  const object = input instanceof z.ZodObject ? input : z.object(input as z.ZodRawShape);
+  return object.meta({ additionalProperties: false });
+}
+
 export function createMergestormMcpServer(options: MergestormMcpServerOptions = {}): McpServer {
   const { config, hosted = false } = options;
   const chatId = breezeChatId(options.chatId ?? (hosted ? null : process.env.MERGESTORM_CHAT_ID));
@@ -223,7 +228,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     config: {
       title?: string;
       description?: string;
-      inputSchema?: Record<string, unknown>;
+      inputSchema?: Record<string, unknown> | z.ZodObject;
       annotations?: ToolAnnotations;
     },
     cb: (...args: any[]) => unknown,
@@ -234,7 +239,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     const titled = toolConfig.annotations && toolConfig.title
       ? { ...toolConfig, annotations: { ...toolConfig.annotations, title: toolConfig.title } }
       : toolConfig;
-    registerTool(name, titled, hosted ? async (...args: any[]) => hostedToolResult((await cb(...args)) as ReturnType<typeof ok>) : cb);
+    const listed = titled.inputSchema ? { ...titled, inputSchema: listedAsClosedObject(titled.inputSchema) } : titled;
+    registerTool(name, listed, hosted ? async (...args: any[]) => hostedToolResult((await cb(...args)) as ReturnType<typeof ok>) : cb);
   };
 
   addTool(
@@ -483,7 +489,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Wait for Cyclone job",
       description: `Wait (default ${CYCLONE_JOB_WAIT_DEFAULT_S}s, max ${cycloneWaitMaxS}s; 0 reads once) for a Cyclone dispatch_id until pushed, completed, or failed.`,
-      inputSchema: { dispatch_id: z.string().uuid(), timeout_s: z.number().int().min(0).max(cycloneWaitMaxS).optional() },
+      inputSchema: { dispatch_id: z.guid(), timeout_s: z.number().int().min(0).max(cycloneWaitMaxS).optional() },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async ({ dispatch_id, timeout_s }, extra) => {
@@ -850,7 +856,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Update settings",
       description:
-        "Update writable account settings (at least one key required). vortex_swarm_mode on runs the account's pull request reviews in Swarm mode and needs a paid plan. cyclone_connected, github_connected and vortex_swarm_allowed are read-only and reject the call.",
+        "Update writable account settings (at least one key required). vortex_swarm_mode on runs the account's pull request reviews in Swarm mode and needs a paid plan, or pack credits that remain. cyclone_connected, github_connected and vortex_swarm_allowed are read-only and reject the call.",
       inputSchema: {
         ...Object.fromEntries(
           BEARER_SETTINGS.map((row) => [row.key,

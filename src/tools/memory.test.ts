@@ -40,6 +40,12 @@ test("the list, remember and update schemas take the workflow kind and refuse an
   assert.equal(update.safeParse({ id: ID, text: "Reply in two lines", kind: "opinion" }).success, false);
 });
 
+test("a memory id is any id written as a UUID, not only RFC 9562 versions", () => {
+  const update = z.object(updateMemorySchema);
+  assert.equal(update.safeParse({ id: "11111111-1111-1111-1111-111111111111", text: "Reply in two lines" }).success, true);
+  assert.equal(update.safeParse({ id: "not-an-id", text: "Reply in two lines" }).success, false);
+});
+
 test("memoryLine shows the id, kind and repository", () => {
   assert.equal(memoryLine(memory({ scope: "repo", repo: "acme/web", kind: "rule", text: "Use pnpm" })), `- [${ID}] (rule, acme/web) Use pnpm`);
 });

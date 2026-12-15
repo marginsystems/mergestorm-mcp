@@ -17,7 +17,7 @@ import {
 import { z } from "zod";
 import type { ToolPayload } from "./types.js";
 
-const memoryId = z.string().uuid();
+const memoryId = z.guid();
 const memoryText = z.string().trim().min(1).max(500);
 const repo = z.string().trim().min(3).max(200);
 
