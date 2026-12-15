@@ -1,5 +1,5 @@
 import type { StackDto } from "mergestorm/client";
-import { pollStackWatch,sameHead,stackBlockers } from "mergestorm/client";
+import { pollStackWatch,sameHead,stackBlockers,stackVerdict } from "mergestorm/client";
 import assert from "node:assert/strict";
 import { describe,test } from "node:test";
 import { stackSummary } from "./stack-summary.js";
@@ -39,6 +39,20 @@ describe("stack-blockers", { concurrency: false }, () => {
     assert.equal(result.blocker, null);
     assert.deepEqual(result.busy, []);
     assert.doesNotMatch(stackSummary(stack), /blocked:|zephyr/i);
+  });
+
+  test("the summary shows the server verdict's blocker when the stack carries one and the local rule's when it does not", () => {
+    const local = fixture([{ ...base, ciStatus: "failure", checks: { failingName: "unit" } } as Layer]);
+    assert.equal(stackSummary(local), "owner/repo · 1 layer · restack: clean · auto-land off · blocked: #41 CI failed — unit");
+    const verdict = {
+      ...stackVerdict(local, [], {}, Date.now()),
+      state: "progressing" as const, reason: "cyclone_patching", blocker: null, prNumber: 41, headSha: head, actAfter: null,
+      detail: { issues: [], currentCandidate: { prNumber: 41, headSha: head },
+        busy: [{ prNumber: 41, headSha: head, agent: "cyclone" as const, blocker: "Merge conflicts vs main" }],
+        waitingOn: [], agents: null, landGatePending: null, queueWait: null },
+    };
+    assert.equal(stackSummary({ ...local, verdict }),
+      "owner/repo · 1 layer · restack: clean · auto-land off · held: #41 Merge conflicts vs main while Cyclone patches");
   });
 
   test("MCP Organism summary has pair gate and parked CI issue, not parked DIRTY", () => {

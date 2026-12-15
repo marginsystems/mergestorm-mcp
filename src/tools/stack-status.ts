@@ -2,7 +2,7 @@ import {
   getEnrichedStack,
   listMergeQueueEntries,
   isCommandErrorCode,
-  stackBlockers,
+  stackReadView,
   stackTerminalReason,
   stackWatchObligation,
   type Config,
@@ -32,7 +32,7 @@ export async function stackStatus(stackId: string, cfg?: Config): Promise<ToolPa
       };
     }
     const entries: MergeQueueEntryDto[] = await listMergeQueueEntries(cfg, { stackId: stack.id });
-    const { attention, held, issues, currentCandidate, busy, agents, repair, landGatePending, queueWait } = stackBlockers(stack, entries);
+    const { attention, held, issues, currentCandidate, busy, agents, repair, landGatePending, queueWait } = stackReadView(stack, entries, {});
     const watch = stackWatchObligation({
       stackId: stack.id,
       terminal: stackTerminalReason(stack),

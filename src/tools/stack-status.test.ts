@@ -1,5 +1,5 @@
 import type { MergeQueueEntryDto,StackDto } from "mergestorm/client";
-import { CommandError,STACK_WATCH_NOT_DONE_SENTENCE,stackBlockers,stackWatchObligation } from "mergestorm/client";
+import { CommandError,STACK_WATCH_NOT_DONE_SENTENCE,stackBlockers,stackVerdict,stackWatchObligation } from "mergestorm/client";
 import assert from "node:assert/strict";
 import { afterEach,describe,test } from "node:test";
 import { queueStatus } from "./queue-status.js";
@@ -299,6 +299,30 @@ describe("handlers", { concurrency: false }, () => {
     const result = await stackStatus("blocked-stack", cfg);
     assert.equal(statusLine(result.summary),
       "acme/widgets · 1 layer · restack: clean · auto-land on · auto-review off · blocked: #7 CI failed — unit tests");
+  });
+
+  test("stack_status shows the server verdict's blocker when the stack carries one and the local rule's when it does not", async () => {
+    const local = {
+      id: "verdict-stack", owner: "acme", repo: "widgets", autoEnqueueWhenReady: true,
+      layers: [{ prNumber: 7, position: 1, state: "clean", ciStatus: "failure", headSha: "h7",
+        checks: { failure: 1, failingName: "unit tests" } }],
+    } as unknown as StackDto;
+    mockFetch(200, { stacks: [local] });
+    const today = await stackStatus("verdict-stack", cfg);
+    assert.equal(statusLine(today.summary), "acme/widgets · 1 layer · restack: clean · auto-land on · blocked: #7 CI failed — unit tests");
+    const verdict = {
+      ...stackVerdict(local, [], {}, Date.now()),
+      state: "attention" as const, reason: "bounce", blocker: "Merge queue bounced", bounceKind: "merge_failed",
+      prNumber: 7, headSha: "h7", repair: null,
+      detail: { issues: [], currentCandidate: { prNumber: 7, headSha: "h7" }, busy: [], waitingOn: [], agents: null,
+        landGatePending: null, queueWait: null },
+    };
+    mockFetch(200, { stacks: [{ ...local, verdict }] });
+    const served = await stackStatus("verdict-stack", cfg);
+    assert.equal(statusLine(served.summary), "acme/widgets · 1 layer · restack: clean · auto-land on · blocked: #7 Merge queue bounced");
+    const data = served.data as { attention: unknown; repair: unknown };
+    assert.deepEqual(data.attention, { prNumber: 7, headSha: "h7", blocker: "Merge queue bounced", bounceKind: "merge_failed" });
+    assert.equal(data.repair, null);
   });
 
   test("stack_status reports a live merge-queue wait in its summary and data", async () => {

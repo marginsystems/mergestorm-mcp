@@ -1,4 +1,4 @@
-import { stackBlockers, stackBlockersSummary, type MergeQueueEntryDto, type StackDto } from "mergestorm/client";
+import { stackBlockersSummary, stackReadView, type MergeQueueEntryDto, type StackDto } from "mergestorm/client";
 
 export function stackSummary(stack: StackDto, entries: MergeQueueEntryDto[] = []): string {
   const count = stack.layers.length;
@@ -26,7 +26,7 @@ export function stackSummary(stack: StackDto, entries: MergeQueueEntryDto[] = []
   if (stack.cycloneOwnerMatch) {
     overrides.push(`cyclone-owner ${stack.cycloneOwnerMatch}`);
   }
-  const { attention, held, issues, busy, landGatePending, queueWait } = stackBlockers(stack, entries);
+  const { attention, held, issues, busy, landGatePending, queueWait } = stackReadView(stack, entries, {});
   return `${stack.owner}/${stack.repo} · ${layerLabel} · ${currentState} · auto-land ${
     stack.autoEnqueueWhenReady ? "on" : "off"
   }${overrides.map((label) => ` · ${label}`).join("")}${stackBlockersSummary(attention ?? held, issues, busy, landGatePending, attention ? null : held?.actAfter ?? null, queueWait)}`;

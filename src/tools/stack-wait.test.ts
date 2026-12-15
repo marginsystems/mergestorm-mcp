@@ -6,6 +6,7 @@ import {
   StackWatchTimeoutError,
   pollStackWatch,
   type StackDto,
+  stackVerdict,
   stackWatchObligation,
   type StackWatchEnvelope,
   type StackRepairHint,
@@ -169,6 +170,37 @@ test("stack_wait only reads stack and queue snapshots", async (t) => {
   assert.equal(queueUrls[1]?.searchParams.get("wait"), "1");
   assert.equal(result.data.status, "waiting");
   assert.deepEqual(result.data.cursor, { stackId: "stack-1", enrolledHeadSha: "old-head", afterFinishedAt: "original" });
+});
+
+test("stack_wait shows the server verdict's blocker when the stack carries one and the local rule's when it does not", async () => {
+  const local = {
+    id: "stack-1", owner: "acme", repo: "widgets", trunkBranch: "main", landTarget: "main", archivedAt: null,
+    layers: [{ prNumber: 12, position: 0, branch: "feature", parentBranch: "main", state: "clean", headSha: "h12",
+      mergeableHeadSha: "h12", mergeable: true, ciStatus: "failure", checks: { failure: 1, failingName: "lint" } }],
+  } as unknown as StackDto;
+  const routes: string[] = [];
+  const wait = (stack: StackDto) => stackWait({ stack_id: "stack-1", timeout_s: 0, bounce_id: "seen-bounce" }, {}, {
+    pollStackWatch: (cfg, id, opts) => pollStackWatch(cfg, id, { ...opts, fetch: async (_cfg, route) => {
+      routes.push(route);
+      return { status: 200, body: route.includes("/stacks/queue") ? { entries: [] } : { stacks: [stack] } };
+    } }),
+  });
+  const today = await wait(local);
+  assert.equal(body(today.summary).split("\n")[0], "Stack stack-1 · attention · blocked: #12 CI failed — lint");
+  assert.equal(routes[0], "/api/v1/stacks/enrich?stackId=stack-1&bounce_id=seen-bounce");
+  const verdict = {
+    ...stackVerdict(local, [], {}, Date.now()),
+    state: "attention" as const, reason: "bounce", blocker: "Merge queue bounced", bounceKind: "merge_failed",
+    prNumber: 12, headSha: "h12", repair: null,
+    detail: { issues: [], currentCandidate: { prNumber: 12, headSha: "h12" }, busy: [], waitingOn: [], agents: null,
+      landGatePending: null, queueWait: null },
+    cursor: { bounceId: "server-bounce" },
+  };
+  const served = await wait({ ...local, verdict });
+  assert.equal(body(served.summary), "Stack stack-1 · attention · blocked: #12 Merge queue bounced");
+  const data = served.data as StackWatchEnvelope;
+  assert.equal(data.bounceKind, "merge_failed");
+  assert.deepEqual(data.cursor, { stackId: "stack-1", enrolledHeadSha: null, bounceId: "server-bounce" });
 });
 
 test("stack_wait in_progress summary names the agent holding the blocked PR", async () => {
