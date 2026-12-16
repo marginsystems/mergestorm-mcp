@@ -259,6 +259,25 @@ describe("handlers", { concurrency: false }, () => {
     }
   });
 
+  test("review_wait_pr says after_sha is the head to read the pass for, not the head before a push", async () => {
+    const server = createMergestormMcpServer();
+    const client = new Client({ name: "review-wait-pr-schema-test", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const { tools } = await client.listTools();
+      const tool = tools.find((t) => t.name === "review_wait_pr");
+      assert.ok(tool);
+      const props = tool.inputSchema.properties as Record<string, { description?: string }>;
+      assert.match(props.after_sha?.description ?? "", /^The head SHA whose Vortex pass to return or wait for/);
+      assert.match(props.after_sha?.description ?? "", /the SHA you pushed, not the head before it/);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   test("the shared tool failure text carries a refusal's reason next to its code", () => {
     const surge = new CommandError("Install Mergestorm Surge.", 1, "cyclone_not_connected", { reason: "surge_not_connected" });
     const result = fail(surge);

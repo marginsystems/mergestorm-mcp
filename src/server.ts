@@ -54,7 +54,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.46";
+export const MCP_SERVER_VERSION = "0.2.47";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -361,7 +361,10 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
         owner: z.string().min(1),
         repo: z.string().min(1),
         pr_number: z.number().int().min(1),
-        after_sha: z.string().optional(),
+        after_sha: z
+          .string()
+          .optional()
+          .describe("The head SHA whose Vortex pass to return or wait for: after a push, the SHA you pushed, not the head before it. A pass at an older head is never returned for it."),
         pass: z.number().int().min(1).optional(),
         after_pass: z.number().int().min(1).optional(),
         timeout_s: z.number().min(0).max(waitMaxS).optional(),
