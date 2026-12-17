@@ -54,7 +54,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.48";
+export const MCP_SERVER_VERSION = "0.2.49";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -299,7 +299,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Submit review",
       description:
-        "Submit a local git diff (or explicit diff) for a Vortex review. Returns job_id immediately by default (wait: true polls 45s); loop review_wait until done.",
+        "Submit a local git diff (or explicit diff) for a Vortex review. Returns job_id immediately by default (wait: true polls 45s); loop review_wait until done. With swarm_max the call first uploads the committed repository, which can take minutes: if it is cut off, read review_list before you call it again.",
       inputSchema: {
         cwd: z.string().optional(),
         base: z.string().optional(),
@@ -309,6 +309,10 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
           .enum(["off", "on", "normal", "max"])
           .optional()
           .describe("on enables Swarm mode, off runs a standard review; both are charged by usage. normal and max are older names for on. Omit for the account default."),
+        swarm_max: z
+          .boolean()
+          .optional()
+          .describe("true runs Swarm Max: uploads the committed repository (up to 100 MB compressed), runs Swarm, and searches the whole repository for what the change breaks. Charged by usage, more than Swarm; use it only when the user asks for it. Not with diff or swarm off."),
         router: z.string().optional().describe("Ignored. Use swarm instead."),
         specialists: z.array(z.string()).optional().describe("Ignored. Use swarm instead."),
         context: z.string().optional(),

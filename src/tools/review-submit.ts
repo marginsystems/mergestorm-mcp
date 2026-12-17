@@ -4,16 +4,20 @@ import {
   REVIEW_THREAD_SLUG_RE,
   ReviewPollTimeoutError,
   collectReviewInput,
+  collectSwarmMaxInput,
   discoverTrunk,
   formatReviewSubmitError,
   loadConfig,
   loadReviewContext,
   pollReview,
   rateLimitedMessage,
+  reviewRefusalMessage,
   submitReview,
+  submitSwarmMaxReview,
   type Config,
   type ReviewInput,
   type ReviewJobRow,
+  type SubmittedReview,
 } from "mergestorm/client";
 import { payloadFromRateLimit, payloadFromRow } from "./envelope.js";
 import { assertInsideSandbox, mcpSandboxRoot } from "./sandbox.js";
@@ -35,6 +39,7 @@ export type ReviewSubmitInput = {
   head?: string;
   diff?: string;
   swarm?: "off" | "on" | "normal" | "max";
+  swarm_max?: boolean;
   router?: string;
   specialists?: string[];
   context?: string;
@@ -58,6 +63,39 @@ export function waitTimeoutMs(
     throw new CommandError("timeout_s must be a positive number of seconds", 2, "usage");
   }
   return Math.max(1, Math.round(Math.min(seconds, MCP_WAIT_CEILING_S) * 1_000));
+}
+
+async function submitCollected(
+  cfg: Config,
+  input: ReviewSubmitInput,
+): Promise<SubmittedReview | null> {
+  const context = () => loadReviewContext({
+    context: input.context,
+    contextFiles: input.context_files ?? [],
+    cwd: input.cwd ?? process.cwd(),
+    sandboxCwd: mcpSandboxRoot(),
+  });
+  if (input.swarm_max) {
+    const cwd = input.cwd ?? process.cwd();
+    await assertInsideSandbox(cwd, mcpSandboxRoot());
+    const collected = await collectSwarmMaxInput(
+      input.base?.trim() || discoverTrunk(cwd),
+      input.head?.trim() || "HEAD",
+      cwd,
+      mcpSandboxRoot(),
+    );
+    if (!collected) return null;
+    if (input.thread) collected.thread = input.thread;
+    return submitSwarmMaxReview(cfg, collected, { ...(await context()), idempotencyKey: input.idempotency_key });
+  }
+  const collected = await resolveInput(input);
+  if (!collected) return null;
+  if (input.thread) collected.thread = input.thread;
+  return submitReview(cfg, collected, {
+    swarm: input.swarm === undefined ? undefined : input.swarm === "off" ? "off" : "max",
+    ...(await context()),
+    idempotencyKey: input.idempotency_key,
+  });
 }
 
 async function resolveInput(input: ReviewSubmitInput): Promise<ReviewInput | null> {
@@ -115,39 +153,32 @@ export async function reviewSubmit(
     );
   }
 
-  const collected = await resolveInput(input);
-  if (!collected) {
+  if (input.swarm_max && (input.diff?.trim() || input.swarm === "off")) {
+    throw new CommandError(
+      "swarm_max reviews the committed repository, so it cannot be combined with diff or with swarm off",
+      2,
+      "usage",
+    );
+  }
+
+  const submitted = await submitCollected(resolved, input);
+  if (!submitted) {
     return payloadFromRow(null, { status: "no_changes" });
   }
-  if (input.thread) collected.thread = input.thread;
-
-  const extras = await loadReviewContext({
-    context: input.context,
-    contextFiles: input.context_files ?? [],
-    cwd: input.cwd ?? process.cwd(),
-    sandboxCwd: mcpSandboxRoot(),
-  });
-
-  const submitted = await submitReview(resolved, collected, {
-    swarm: input.swarm === undefined ? undefined : input.swarm === "off" ? "off" : "max",
-    context: extras.context,
-    contextFiles: extras.contextFiles,
-    idempotencyKey: input.idempotency_key,
-  });
   const jobId = submitted.row.job_id ?? submitted.row.id ?? null;
 
   if (submitted.status === 402) {
     return payloadFromRow(submitted.row, {
       jobId,
       status: "quota_exceeded",
-      error: "Review limit reached for this period.",
+      error: reviewRefusalMessage(submitted) ?? "Review limit reached for this period.",
     });
   }
   if (submitted.status === 429) {
     return payloadFromRow(submitted.row, {
       jobId,
       status: "rate_limited",
-      error: rateLimitedMessage(submitted.retryAfterSeconds),
+      error: reviewRefusalMessage(submitted) ?? rateLimitedMessage(submitted.retryAfterSeconds),
       retryAfterSeconds: submitted.retryAfterSeconds,
     });
   }

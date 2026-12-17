@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-Current release: `mergestorm-mcp@0.2.48` (requires `mergestorm >= 0.3.84`).
+Current release: `mergestorm-mcp@0.2.49` (requires `mergestorm >= 0.3.85`).
 
 Stdio MCP server for Mergestorm. Default core tools (30 on stdio; 26 on hosted): `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`.
 
@@ -19,6 +19,8 @@ To opt in on stdio, pass `--tools=all`, `--all-tools`, or `--tools=memory,web` (
 Optional read-only MCP resources (`mergestorm://docs/stack-watch`, `mergestorm://docs/pr-loop`, and `mergestorm://docs/stack-bases` on stdio; `mergestorm://docs/stack-watch` and `mergestorm://docs/pr-loop` on hosted) serve detailed edge-case runbooks on demand. Clients without MCP resource support receive watch cursors and concrete repair guidance directly in tool responses.
 
 Every tool declares MCP `annotations` for read-only access, destructive changes, idempotence, and external systems. Reads are read-only; submission, adoption, dismissal, and policy changes are writes. Tools that can change existing policy, topology, or review gates are marked potentially destructive even when some inputs only preview or read. Annotations describe effects; the client still controls approval and authorization.
+
+`review_submit({ swarm_max: true })` runs Swarm Max on a local branch: it uploads the files of the head commit and the diff, runs Swarm, and searches the whole repository for what the change breaks. It is charged by usage, more than Swarm, and cannot be combined with `diff` or `swarm: "off"`. The repository root must be inside the sandbox root, uncommitted files are never sent, and the upload can take minutes on a large repository.
 
 `review_wait({ job_id, timeout_s? })` reads a local review job by the `job_id` that `review_submit` returned. `review_wait_pr({ owner, repo, pr_number, after_sha?, pass?, after_pass?, timeout_s? })` reads the Vortex pass on a GitHub PR. Both poll one 45s slice by default; `timeout_s: 0` reads once without polling.
 

@@ -1,7 +1,7 @@
 import { REVIEW_JOB_ENVELOPE_SCHEMA } from "mergestorm/client";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir,mkdtemp,rm,writeFile } from "node:fs/promises";
+import { mkdir,mkdtemp,readdir,rm,writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach,describe,test } from "node:test";
@@ -107,6 +107,22 @@ describe("review-write", { concurrency: false }, () => {
   }
 
   describe("review write tools", { concurrency: false }, () => {
+    test("review_submit refuses a base or a head that looks like a git option and writes no file", async () => {
+      const f = await repoWithReviewDiff("mcp-git-option-");
+      process.env.MERGESTORM_SANDBOX_ROOT = f.repo;
+      const mock = mockReviewFetch([{ status: 500, body: {} }]);
+      try {
+        for (const refs of [{ base: "--output=written" }, { base: "main", head: "--output=written" }]) {
+          await assert.rejects(reviewSubmit({ cwd: f.repo, ...refs }, cfg), /Could not diff/);
+        }
+        assert.deepEqual((await readdir(f.repo)).sort(), [".git", "README.md"]);
+        assert.equal(mock.calls(), 0);
+      } finally {
+        await rm(f.root, { recursive: true, force: true });
+        delete process.env.MERGESTORM_SANDBOX_ROOT;
+      }
+    });
+
     test("review_submit with omitted wait returns queued and job_id without polling", async () => {
       const f = await repoWithReviewDiff("mcp-submit-");
       process.env.MERGESTORM_SANDBOX_ROOT = f.root;
@@ -166,6 +182,56 @@ describe("review-write", { concurrency: false }, () => {
         }
       });
     }
+
+    test("review_submit with swarm_max uploads the repository and submits the checkout", async () => {
+      const f = await repoWithReviewDiff("mcp-swarm-max-");
+      process.env.MERGESTORM_SANDBOX_ROOT = f.repo;
+      originalFetch = globalThis.fetch;
+      const posts: Record<string, unknown>[] = [];
+      const routes: string[] = [];
+      const answers = [
+        { status: 200, body: { items: [] } },
+        { status: 201, body: { checkout_id: "checkout-1" } },
+        { status: 202, body: { job_id: "job_max", status: "queued", swarm_max: true } },
+      ];
+      globalThis.fetch = async (url, init) => {
+        routes.push(new URL(String(url)).pathname);
+        if (typeof init?.body === "string") posts.push(JSON.parse(init.body));
+        const answer = answers.shift()!;
+        return new Response(JSON.stringify(answer.body), { status: answer.status });
+      };
+      try {
+        const result = await reviewSubmit({ cwd: f.repo, base: "main", swarm_max: true, thread: "mine", context: "why" }, cfg);
+        assert.equal(result.data.job_id, "job_max");
+        assert.equal(result.data.swarm_max, true);
+        assert.deepEqual(routes, ["/api/v1/reviews", "/api/v1/reviews/checkouts", "/api/v1/reviews"]);
+        assert.equal(posts[0]!.checkout_id, "checkout-1");
+        assert.equal(posts[0]!.swarm_max, true);
+        assert.equal(posts[0]!.thread, "mine");
+        assert.equal(posts[0]!.context, "why");
+        assert.equal("diff" in posts[0]!, false);
+      } finally {
+        await rm(f.root, { recursive: true, force: true });
+        delete process.env.MERGESTORM_SANDBOX_ROOT;
+      }
+    });
+
+    test("review_submit refuses swarm_max with a diff, with swarm off and from a folder inside the repository", async () => {
+      const f = await repoWithReviewDiff("mcp-swarm-max-usage-");
+      const nested = path.join(f.repo, "nested");
+      await mkdir(nested);
+      const mock = mockReviewFetch([{ status: 500, body: {} }]);
+      process.env.MERGESTORM_SANDBOX_ROOT = nested;
+      try {
+        await assert.rejects(reviewSubmit({ swarm_max: true, diff: "diff" }, cfg), /cannot be combined/);
+        await assert.rejects(reviewSubmit({ swarm_max: true, swarm: "off" }, cfg), /cannot be combined/);
+        await assert.rejects(reviewSubmit({ cwd: nested, base: "main", swarm_max: true }, cfg), /repository root must be inside/);
+        assert.equal(mock.calls(), 0);
+      } finally {
+        await rm(f.root, { recursive: true, force: true });
+        delete process.env.MERGESTORM_SANDBOX_ROOT;
+      }
+    });
 
     test("review_submit accepts an explicit diff from a non-git cwd", async () => {
       const cwd = await mkdtemp(path.join(os.tmpdir(), "mcp-diff-cwd-"));
