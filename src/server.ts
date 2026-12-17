@@ -54,7 +54,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.47";
+export const MCP_SERVER_VERSION = "0.2.48";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -859,7 +859,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Update settings",
       description:
-        "Update writable account settings (at least one key required). vortex_swarm_mode on runs the account's pull request reviews in Swarm mode and needs a paid plan, or pack credits that remain. cyclone_connected, github_connected and vortex_swarm_allowed are read-only and reject the call.",
+        "Update writable account settings (at least one key required). vortex_swarm_mode on runs the account's pull request reviews in Swarm mode and needs a paid plan, or pack credits that remain. vortex_swarm_max_enabled true runs Swarm Max: Swarm plus a search of the rest of the repository for what the change breaks. It turns Swarm on and is charged by usage, more than Swarm. Turning Swarm off turns it off. cyclone_connected, github_connected and vortex_swarm_allowed are read-only and reject the call.",
       inputSchema: {
         ...Object.fromEntries(
           BEARER_SETTINGS.map((row) => [row.key,

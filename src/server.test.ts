@@ -354,7 +354,7 @@ describe("handlers", { concurrency: false }, () => {
     originalApiKey = process.env.MERGESTORM_API_KEY;
     process.env.MERGESTORM_API_KEY = cfg.apiKey;
     originalFetch ??= globalThis.fetch;
-    const patch = { ignored_bot_logins: ["renovate"], vortex_findings_check: "failure", vortex_bot_skip_check: "neutral", cyclone_patch_failure_check: "neutral", vortex_swarm_mode: "on" };
+    const patch = { ignored_bot_logins: ["renovate"], vortex_findings_check: "failure", vortex_bot_skip_check: "neutral", cyclone_patch_failure_check: "neutral", vortex_swarm_mode: "on", vortex_swarm_max_enabled: true };
     globalThis.fetch = async (_input, init) => {
       assert.deepEqual(JSON.parse(String(init?.body)), patch);
       return Response.json({ ...settingsBody, ...patch });

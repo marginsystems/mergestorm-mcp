@@ -91,6 +91,10 @@ describe("handlers", { concurrency: false }, () => {
         input: { vortex_swarm_mode: "off" },
         body: { vortex_swarm_mode: "off" },
       },
+      {
+        input: { vortex_swarm_max_enabled: true },
+        body: { vortex_swarm_max_enabled: true },
+      },
     ];
 
     for (const row of rows) {
