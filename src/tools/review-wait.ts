@@ -39,7 +39,7 @@ export async function reviewWait(
       return payloadFromRow(err.lastRow, {
         jobId: id,
         status: err.lastRow.status ?? "in_progress",
-        error: "Timed out waiting for review.",
+        error: err.detail,
       });
     }
     const rateLimited = payloadFromRateLimit(err, id);

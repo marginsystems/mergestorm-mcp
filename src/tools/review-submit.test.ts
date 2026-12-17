@@ -191,6 +191,7 @@ describe("review-write", { concurrency: false }, () => {
       const routes: string[] = [];
       const answers = [
         { status: 200, body: { items: [] } },
+        { status: 200, body: { vortex_swarm_allowed: true } },
         { status: 201, body: { checkout_id: "checkout-1" } },
         { status: 202, body: { job_id: "job_max", status: "queued", swarm_max: true } },
       ];
@@ -204,7 +205,7 @@ describe("review-write", { concurrency: false }, () => {
         const result = await reviewSubmit({ cwd: f.repo, base: "main", swarm_max: true, thread: "mine", context: "why" }, cfg);
         assert.equal(result.data.job_id, "job_max");
         assert.equal(result.data.swarm_max, true);
-        assert.deepEqual(routes, ["/api/v1/reviews", "/api/v1/reviews/checkouts", "/api/v1/reviews"]);
+        assert.deepEqual(routes, ["/api/v1/reviews", "/api/v1/settings", "/api/v1/reviews/checkouts", "/api/v1/reviews"]);
         assert.equal(posts[0]!.checkout_id, "checkout-1");
         assert.equal(posts[0]!.swarm_max, true);
         assert.equal(posts[0]!.thread, "mine");
