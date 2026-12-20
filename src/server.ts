@@ -54,7 +54,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.50";
+export const MCP_SERVER_VERSION = "0.2.51";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -707,7 +707,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Wait for stack attention",
       description:
-        "Wait (timeout_s: 1-45; 0 reads one snapshot) for a stack to need attention. Returns mergestorm.stack_watch/v1: attention names the PR, blocker, and repair; waiting or in_progress (busy[]/actAfter/landGatePending) ends this slice—call again with watch.next.args (same cursor); failed means no snapshot was read; watch.done true means stop.",
+        "Wait (timeout_s: 1-45; 0 reads one snapshot) for a stack to need attention. Returns mergestorm.stack_watch/v1: attention names the PR, blocker, and repair; waiting or in_progress (busy[]/actAfter/landGatePending) ends this slice—call again with watch.next.args (same cursor); landed confirms a merge even after stack cleanup; failed means no snapshot was read; watch.done true means stop.",
       inputSchema: stackWaitSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },

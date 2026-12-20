@@ -75,6 +75,16 @@ describe("handlers", { concurrency: false }, () => {
     assert.equal(result.data.status, "completed");
   });
 
+  test("review_wait says a partly read diff was not read in full, with and without polling", async () => {
+    const coverage = { total: 42, read: 40, partial: 0, unread: 2, partial_paths: [], unread_paths: ["a.ts", "b.ts"] };
+    mockFetch(200, { job_id: "job_9", status: "completed", verdict: "comment", truncated: true, findings: { coverage } });
+    for (const timeout of [0, 5]) {
+      const result = await reviewWait("job_9", timeout, cfg, { pollIntervalMs: 1 });
+      assert.equal(result.summary, "job_9 · completed · comment · partial review: 40 of 42 files read in full");
+      assert.deepEqual((result.data.findings as { coverage: unknown }).coverage, coverage);
+    }
+  });
+
   test("review_wait with timeout_s 0 returns a structured rate_limited envelope", async () => {
     mockFetch(
       429,

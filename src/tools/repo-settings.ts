@@ -3,6 +3,7 @@ import {
   REPO_SETTINGS_KEYS,
   listRepoSettings,
   patchRepoSettings,
+  repoNotConnectedMessage,
   type Config,
   type RepoSettings,
   type RepoSettingsPatch,
@@ -83,7 +84,7 @@ export async function repoSettingsGet(args: Record<string, unknown>, cfg?: Confi
   }
   const slug = `${wanted.owner}/${wanted.repo}`.toLowerCase();
   const entry = all.find((candidate) => `${candidate.owner}/${candidate.repo}`.toLowerCase() === slug);
-  if (!entry) throw new CommandError(`${wanted.owner}/${wanted.repo} is not connected to this account.`);
+  if (!entry) throw new CommandError(repoNotConnectedMessage(wanted.owner, wanted.repo));
   return { summary: repoSettingsSummary(entry), data: { ...entry } };
 }
 

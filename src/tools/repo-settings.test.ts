@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { CommandError } from "mergestorm/client";
+import { CommandError, repoNotConnectedMessage } from "mergestorm/client";
 import { repoSettingsGet, repoSettingsPatchFromArgs, repoSettingsSet } from "./repo-settings.js";
 
 const cfg = {
@@ -100,7 +100,7 @@ test("repo_settings_get lists every connected repository, or one by name", async
   );
   const one = await repoSettingsGet({ repo: "Acme/App" }, cfg);
   assert.deepEqual(one.data, ENTRY);
-  await assert.rejects(() => repoSettingsGet({ repo: "acme/missing" }, cfg), /acme\/missing is not connected to this account/);
+  await assert.rejects(() => repoSettingsGet({ repo: "acme/missing" }, cfg), { message: repoNotConnectedMessage("acme", "missing") });
 });
 
 test("repo_settings_set sets or clears a repository's merge queue overdrive", async () => {

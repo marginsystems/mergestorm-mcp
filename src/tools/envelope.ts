@@ -1,5 +1,6 @@
 import {
   isCommandErrorCode,
+  partialReviewNote,
   toReviewJobEnvelope,
   type ReviewEnvelopeFallbacks,
   type ReviewJobRow,
@@ -13,6 +14,8 @@ export function payloadFromRow(
   const envelope = toReviewJobEnvelope(row, fallback);
   const bits = [envelope.status];
   if (envelope.verdict) bits.push(envelope.verdict);
+  const partial = partialReviewNote(envelope);
+  if (partial) bits.push(partial);
   return {
     summary: `${envelope.job_id ?? fallback.jobId ?? "review"} · ${bits.join(" · ")}`,
     data: envelope,

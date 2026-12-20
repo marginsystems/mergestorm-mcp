@@ -1,7 +1,8 @@
 import {
   loadConfig,
   stackBlockersSummary,
-  pollStackWatch,
+  waitForStack,
+  type StackWaitDependencies,
   StackWatchError,
   StackWatchTimeoutError,
   stackWatchBackgroundCommand,
@@ -188,7 +189,7 @@ function stackWaitStatusLine(envelope: StackWatchEnvelope, hosted: boolean): str
 export async function stackWait(
   input: StackWaitInput,
   cfg?: Config,
-  deps: { pollStackWatch?: typeof pollStackWatch; signal?: AbortSignal; chatId?: string; hosted?: boolean } = {},
+  deps: StackWaitDependencies & { signal?: AbortSignal; chatId?: string; hosted?: boolean } = {},
 ): Promise<ToolPayload> {
   const args = z.object(stackWaitSchema).parse(input);
   const config = cfg ?? await loadConfig();
@@ -207,11 +208,11 @@ export async function stackWait(
       : undefined;
   let envelope: StackWatchEnvelope;
   try {
-    envelope = await (deps.pollStackWatch ?? pollStackWatch)(config, args.stack_id, {
+    envelope = await waitForStack(config, args.stack_id, {
       timeoutMs: args.timeout_s * 1000,
       cursor,
       signal: deps.signal,
-    });
+    }, deps);
   } catch (err) {
     if (err instanceof StackWatchError) {
       const envelope = { ...err.lastEnvelope, watch: envelopeWatch(err.lastEnvelope) };

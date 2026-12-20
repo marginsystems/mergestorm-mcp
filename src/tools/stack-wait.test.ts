@@ -269,6 +269,7 @@ test("stack_wait on a vanished stack is done: not_found, not an error", async ()
   const gone = { ...envelope, status: "failed" as const, assessment: "unavailable" as const, blocker: null,
     watch: stackWatchObligation({ stackId: "stack-1", terminal: "not_found" }) };
   const result = await stackWait({ stack_id: "stack-1" }, {}, {
+    readLanded: async () => null,
     pollStackWatch: async () => { throw new StackWatchError("Stack not found or not owned by the current user", gone); },
   });
   assert.notEqual(result.isError, true);
@@ -434,5 +435,35 @@ test("hostedToolResult supplies actionable next_action across hosted attention r
     const hostedRepair = result.structuredContent!.repair as unknown as { next_action: string };
     assert.match(hostedRepair.next_action, expected, repair.kind);
     for (const local of [/git /, /push/, /\bmg\b/]) assert.doesNotMatch(result.content.map((part) => part.text).join("\n"), local, repair.kind);
+  }
+});
+
+test("stack_wait checks landed queue evidence after cleanup and keeps the cursor", async () => {
+  const gone = { ...envelope, status: "failed" as const, assessment: "unavailable" as const, blocker: null,
+    watch: stackWatchObligation({ stackId: "stack-1", terminal: "not_found" }) };
+  const pollStackWatch = async () => { throw new StackWatchError("gone", gone); };
+  for (const [stackId, numbers, expected] of [
+    ["stack-1", [210], "landed"], ["stack-2", [210], "not_found"], ["stack-1", [], "not_found"],
+    ["stack-1", [0], "not_found"], ["stack-1", null, "landing_unconfirmed"],
+  ] as const) {
+    const result = await stackWait({ stack_id: "stack-1", timeout_s: 0 }, {}, {
+      pollStackWatch,
+      readLanded: async (_, id, opts) => {
+        assert.equal(id, "stack-1");
+        assert.ok(opts?.timeoutMs);
+        if (!numbers) throw new Error("offline");
+        return { stackId, state: "landed", landedPrNumbers: numbers } as never;
+      },
+    });
+    const data = result.data as StackWatchEnvelope;
+    assert.equal(data.watch.reason, expected);
+    assert.equal(data.watch.done, true);
+    assert.equal(data.watch.next, null);
+    assert.deepEqual(data.cursor, gone.cursor);
+    if (expected === "landed") {
+      assert.equal(data.status, "landed");
+      assert.match(result.summary, /merge queue landed #210/);
+      assert.doesNotMatch(result.summary, /failed|unavailable/);
+    }
   }
 });
