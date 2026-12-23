@@ -60,7 +60,7 @@ test("a failing command is a normal result with its exit code, its box and its o
   assert.equal(result.summary, `The command ran in Mergestorm box box1 (${folder}) and exited with 1.`);
   const { status, command_ran, exit_code, box_id, output, omitted_bytes, next_args } = result.data;
   assert.deepEqual([status, command_ran, exit_code, box_id, output, omitted_bytes, next_args], ["finished", true, 1, "box1", "1 failing\n", 0, null]);
-  assert.deepEqual(seen, { command: "npm test", slots: 4, sizeGiven: true, setup: false, env: ["CI"], fetch: ["dist/**"], timeoutSeconds: 90, waitSeconds: 600 });
+  assert.deepEqual(seen, { command: "npm test", slots: 4, sizeGiven: true, setup: false, env: ["CI"], fetch: ["dist/**"], timeoutSeconds: 90, waitSeconds: 1800 });
 });
 
 test("box_run returns at once with the call that waits for the result", async (t) => {
