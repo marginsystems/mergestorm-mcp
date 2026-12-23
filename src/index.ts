@@ -8,6 +8,8 @@ import {
   parseMcpToolGroups,
   type McpToolGroup,
 } from "./server.js";
+import { endBoxRunsWithTheClient } from "./stdio-lifetime.js";
+import { BoxRuns } from "./tools/box-runs.js";
 
 export function resolveStdioToolGroups(
   argv: readonly string[] = process.argv.slice(2),
@@ -73,7 +75,9 @@ export function configureStdioClientHeader(
 
 if (isDirectEntrypoint()) {
   configureStdioClientHeader(`mergestorm-mcp/${MCP_SERVER_VERSION}`);
-  const server = createMergestormMcpServer({ includeTools: resolveStdioToolGroups() });
+  const boxRuns = new BoxRuns();
+  const server = createMergestormMcpServer({ includeTools: resolveStdioToolGroups(), boxRuns });
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  endBoxRunsWithTheClient(boxRuns);
 }

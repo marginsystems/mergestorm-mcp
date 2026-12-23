@@ -3,9 +3,9 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-Current release: `mergestorm-mcp@0.2.51` (requires `mergestorm >= 0.3.87`).
+Current release: `mergestorm-mcp@0.2.52` (requires `mergestorm >= 0.3.88`).
 
-Stdio MCP server for Mergestorm. Default core tools (30 on stdio; 26 on hosted): `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`.
+Stdio MCP server for Mergestorm. Default core tools (34 on stdio; 26 on hosted): `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`.
 
 If Mergestorm is useful to you, please star [marginsystems/mergestorm-mcp](https://github.com/marginsystems/mergestorm-mcp) on GitHub: it helps other developers find it.
 
@@ -48,7 +48,16 @@ The agent tools start work on the user's own pull requests and repositories (`PO
 - `queue_cancel({ entry_id })` cancels a live merge-queue entry when explicitly requested by the operator. Cancelling switches Auto land off for the stack with reason `cancelled`; do not re-arm Auto land automatically unless the operator asks.
 - `list_memories`, `search_memory`, `remember`, `update_memory`, `forget_memory`, `get_memory_mode` and `set_memory_mode` manage what Mergestorm remembers about you, through `/api/v1/memories`. Inside a Breeze chat, `remember` and `search_memory` follow that chat's memory setting. `remember` and `update_memory` cannot save or change a `rule`: the API refuses with `rule_needs_owner`, because a rule is saved only from the account owner's own words, on the Memory page or stated to Breeze in a chat or in a GitHub comment.
 - `web_search` and `read_web_page` search the public web and read one page, through `/api/v1/web`, with a budget of 30 calls per key per hour.
-- `surge_setup({ owner, repo })` serves a repository on Surge when it is not served yet and opens the pull request that moves its CI to Surge runners.
+- `surge_setup({ owner, repo })` serves a private repository on Surge when it is not served yet and opens the pull request that moves its CI to Surge runners. Use it when you want an alternative to GitHub-hosted runners: https://mergestorm.ai/surge.
+
+The box tools (stdio only) run a heavy command (tests, a build, a typecheck, a headless browser) on a Mergestorm machine instead of the user's computer. They use the same code as `mergestorm run` and `mergestorm box`:
+
+- `box_run({ cwd, command, size?, setup?, env?, fetch?, timeout_s?, wait_s? })` sends the git worktree at the absolute path `cwd` as it is now and starts `command` in that worktree's box. It returns a `run_id` at once; `wait_s` (up to 45) waits for the result first. Ignored files and uncommitted secret files (`.env`, private keys) are never sent, and a local environment variable goes only when `env` names it. `fetch` brings files back when the command ends.
+- `box_wait({ run_id, wait_s?, offset? })` waits up to 45s for the run to end. `status` is `starting`, `running`, `finished`, `did_not_run` or `unknown`, with `command_ran`, `exit_code`, `box_id` and `cwd`. A command that fails is a normal result with its exit code; `did_not_run` and `unknown` are errors. Call it again with `next_args` until that is `null`.
+- `box_list()` lists the account's boxes, from every session, and the runs this server started.
+- `box_stop({ run_id | box_id | cwd })` stops one run (a second call kills it at once), or a whole box by id or by its worktree.
+
+A result holds the last 20,000 bytes of the output (2,000 while the command runs). `omitted_bytes` says how much is left out, `offset` reads any other part forward, and `log_file` is the full log on this computer. When no box is free, or the account cannot use boxes, the command does not run at all and the result says so. When the client disconnects, the server kills the runs it started and removes their logs; the box stays for the next run.
 
 When the server serves a Breeze chat (`MERGESTORM_CHAT_ID`, or the hosted endpoint's chat header with an API key; OAuth connections ignore that header), `cyclone_start`, `review_start_pr`, `stack_enqueue`, and a `review_wait_pr` or `stack_wait` that times out record the work as a background task of that chat, so the chat gets the result when the work finishes.
 
@@ -71,7 +80,7 @@ The watcher exits on attention (exit 3), a failed read that failed again on retr
 
 Auth is `MERGESTORM_API_KEY`, then `~/.mergestorm/config.json` (same as `mg`).
 
-Local checkout and file access on stdio (`review_submit` `cwd` and `context_files`, `stack_publish`, `stack_publish_status`, and `issue_create` `cwd`) is confined under the host-configured sandbox root (`MERGESTORM_SANDBOX_ROOT`, default: the MCP server's working directory), so a prompt-injected agent cannot read or publish files outside it.
+Local checkout and file access on stdio (`review_submit` `cwd` and `context_files`, `stack_publish`, `stack_publish_status`, `box_run` and `box_stop` `cwd`, and `issue_create` `cwd`) is confined under the host-configured sandbox root (`MERGESTORM_SANDBOX_ROOT`, default: the MCP server's working directory), so a prompt-injected agent cannot read or publish files outside it.
 
 ## Client setup
 

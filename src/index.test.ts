@@ -2,12 +2,16 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment,StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ErrorCode,McpError } from "@modelcontextprotocol/sdk/types.js";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
 import path from "node:path";
-import { describe,test } from "node:test";
+import { describe,test,type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { MCP_SERVER_ICONS } from "./brand-icons.js";
@@ -16,6 +20,7 @@ import { MCP_ALL_TOOL_NAMES, MCP_SERVER_VERSION, MCP_TOOL_NAMES } from "./server
 
 const STDIO_CONNECT_TIMEOUT_MS = 20_000;
 const STDIO_REQUEST_TIMEOUT_MS = 10_000;
+const BOX_REQUEST_TIMEOUT_MS = 30_000;
 const STDIO_TRANSPORT_CLOSE_MS = 4_000;
 const STDIO_TEST_HEADROOM_MS = 5_000;
 
@@ -23,37 +28,37 @@ function stdioTestTimeout(requests: number): number {
   return STDIO_CONNECT_TIMEOUT_MS + requests * STDIO_REQUEST_TIMEOUT_MS + STDIO_TRANSPORT_CLOSE_MS + STDIO_TEST_HEADROOM_MS;
 }
 
+function structuredData(result: Record<string, unknown>): Record<string, unknown> {
+  assert.ok(result.structuredContent && typeof result.structuredContent === "object");
+  return result.structuredContent as Record<string, unknown>;
+}
+
+async function connectStdioClient(
+  apiUrl: string,
+  opts?: { extraArgs?: string[]; extraEnv?: Record<string, string> },
+): Promise<Client> {
+  const tsxCli = path.join(
+    path.dirname(createRequire(import.meta.url).resolve("tsx/package.json")),
+    "dist/cli.mjs",
+  );
+  const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [tsxCli, entry, ...(opts?.extraArgs ?? [])],
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    env: {
+      ...getDefaultEnvironment(),
+      MERGESTORM_API_KEY: "msk_test_stdio_smoke",
+      MERGESTORM_API_URL: apiUrl,
+      ...(opts?.extraEnv ?? {}),
+    },
+  });
+  const client = new Client({ name: "mergestorm-mcp-test", version: "0.0.0" });
+  await client.connect(transport, { timeout: STDIO_CONNECT_TIMEOUT_MS });
+  return client;
+}
+
 describe("stdio", { concurrency: false }, () => {
-  function structuredData(result: Record<string, unknown>): Record<string, unknown> {
-    assert.ok(result.structuredContent && typeof result.structuredContent === "object");
-    return result.structuredContent as Record<string, unknown>;
-  }
-
-  async function connectStdioClient(
-    apiUrl: string,
-    opts?: { extraArgs?: string[]; extraEnv?: Record<string, string> },
-  ): Promise<Client> {
-    const tsxCli = path.join(
-      path.dirname(createRequire(import.meta.url).resolve("tsx/package.json")),
-      "dist/cli.mjs",
-    );
-    const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [tsxCli, entry, ...(opts?.extraArgs ?? [])],
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
-      env: {
-        ...getDefaultEnvironment(),
-        MERGESTORM_API_KEY: "msk_test_stdio_smoke",
-        MERGESTORM_API_URL: apiUrl,
-        ...(opts?.extraEnv ?? {}),
-      },
-    });
-    const client = new Client({ name: "mergestorm-mcp-test", version: "0.0.0" });
-    await client.connect(transport, { timeout: STDIO_CONNECT_TIMEOUT_MS });
-    return client;
-  }
-
   test("stdio initialize lists tools with read-only and write annotations", { timeout: stdioTestTimeout(4) }, async (t) => {
     const requests: string[] = [];
     const server = createServer((request, response) => {
@@ -88,7 +93,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 30);
+      assert.equal(listed.tools.length, 34);
       for (const tool of listed.tools) assert.equal(tool.annotations?.title, tool.title, tool.name);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};
@@ -96,7 +101,7 @@ describe("stdio", { concurrency: false }, () => {
       }));
       for (const name of [
         "whoami", "credits", "review_list", "review_wait", "review_wait_pr", "stack_list",
-        "stack_status", "stack_wait", "queue_status", "settings_get", "stack_publish_status", "repo_settings_get", "cyclone_job", "issue_review_wait",
+        "stack_status", "stack_wait", "queue_status", "settings_get", "stack_publish_status", "repo_settings_get", "cyclone_job", "issue_review_wait", "box_wait", "box_list",
       ]) {
         assert.deepEqual(annotations[name], { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, name);
       }
@@ -109,12 +114,16 @@ describe("stdio", { concurrency: false }, () => {
       }
       assert.deepEqual(annotations.review_start_pr, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
       assert.deepEqual(annotations.surge_setup, { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
-      for (const name of ["stack_set", "stack_recover", "queue_cancel", "review_dismiss", "stack_publish", "review_stop_pr", "stack_enqueue"]) {
+      assert.deepEqual(annotations.box_run, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
+      for (const name of ["box_stop", "stack_set", "stack_recover", "queue_cancel", "review_dismiss", "stack_publish", "review_stop_pr", "stack_enqueue"]) {
         assert.deepEqual(annotations[name], { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }, name);
       }
       assert.deepEqual(annotations.settings_set, {
         readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true,
       });
+      const surgeSetup = listed.tools.find((tool) => tool.name === "surge_setup");
+      assert.match(surgeSetup?.description ?? "", /wants an alternative to GitHub-hosted runners/);
+      assert.match(surgeSetup?.description ?? "", /a job can take longer than on GitHub[^.]*\. Without minutes the jobs keep running on GitHub-hosted runners/);
       for (const tool of listed.tools) {
         assert.doesNotMatch(tool.description ?? "", /This tool is read-only/, tool.name);
       }
@@ -190,7 +199,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_ALL_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 39);
+      assert.equal(listed.tools.length, 43);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};
         return [tool.name, hints];
@@ -229,7 +238,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 30);
+      assert.equal(listed.tools.length, 34);
     } finally {
       await chatEnvClient.close();
     }
@@ -369,6 +378,119 @@ describe("stdio", { concurrency: false }, () => {
         "/api/v1/stacks/enrich?stackId=stack-1", "/api/v1/stacks/queue?stackId=stack-1",
       ]);
       assert.equal(requests.filter(url => url.includes("&wait=")).length, 1);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+type FakeRun = { child: ChildProcess; output: Buffer; code: number | null; signal: string | null; changed: EventEmitter };
+
+async function startFakeBoxServer(t: TestContext) {
+  const runs = new Map<string, FakeRun>();
+  const signals: string[] = [];
+  const stopped = new EventEmitter();
+  const box = { id: "box1", workspace_key: "k", label: "l", size: 2, state: "running", waiting_for: null, requested_at: "2026-12-23T00:00:00Z", end_reason: null };
+  const frame = (type: number, data: Buffer) => {
+    const header = Buffer.alloc(5);
+    header.writeUInt8(type, 0);
+    header.writeUInt32BE(data.length, 1);
+    return Buffer.concat([header, data]);
+  };
+  const startRun = (id: string, command: string) => {
+    const child = spawn("sh", ["-c", command], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const run: FakeRun = { child, output: Buffer.alloc(0), code: null, signal: null, changed: new EventEmitter() };
+    for (const [stream, type] of [[child.stdout!, 1], [child.stderr!, 2]] as const) {
+      stream.on("data", (chunk: Buffer) => {
+        run.output = Buffer.concat([run.output, frame(type, chunk)]);
+        run.changed.emit("change");
+      });
+    }
+    child.on("close", (code, signal) => {
+      Object.assign(run, { code, signal });
+      run.changed.emit("change");
+    });
+    runs.set(id, run);
+  };
+  const server = createServer(async (request, response) => {
+    const parts: Buffer[] = [];
+    for await (const part of request) parts.push(part as Buffer);
+    const url = new URL(request.url!, "http://box");
+    const route = `${request.method} ${url.pathname.replace("/api/v1/boxes", "")}`;
+    const json = (value: unknown) => response.setHeader("Content-Type", "application/json").end(JSON.stringify(value));
+    if (route === "POST " || route === "GET /box1") return void json({ box });
+    if (route === "GET ") return void json({ boxes: [box] });
+    if (route === "GET /box1/http/state") return void json({ snapshots: [], runs: [...runs.keys()] });
+    if (route === "POST /box1/http/sync") return void json({});
+    if (route === "POST /box1/http/runs") {
+      const input = JSON.parse(Buffer.concat(parts).toString()) as { operation_id: string; command: string };
+      startRun(input.operation_id, input.command);
+      return void json({ run: { id: input.operation_id, state: "running" } });
+    }
+    const run = runs.get(url.pathname.split("/")[7]!)!;
+    if (route.endsWith("/stop")) {
+      const { signal } = JSON.parse(Buffer.concat(parts).toString()) as { signal: NodeJS.Signals };
+      signals.push(signal);
+      process.kill(-run.child.pid!, signal);
+      json({ run: {} });
+      return void stopped.emit(signal);
+    }
+    const since = Number(url.searchParams.get("since"));
+    if (run.output.length <= since && run.code === null && run.signal === null) await once(run.changed, "change");
+    const output = run.output.subarray(since);
+    const ended = run.code !== null || run.signal !== null;
+    const status = { state: ended ? "exited" : "running", exit_code: run.code, signal: run.signal, next: since + output.length };
+    response.end(Buffer.concat([output, frame(0, Buffer.from(JSON.stringify(status)))]));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    for (const run of runs.values()) if (run.code === null && run.signal === null) process.kill(-run.child.pid!, "SIGKILL");
+  });
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, signals, stopped };
+}
+
+describe("boxes over stdio", { concurrency: false }, () => {
+  test("an agent starts a command, waits for it, stops another, and leaves none running", { timeout: stdioTestTimeout(16) }, async (t) => {
+    const folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "mcp-stdio-box-")));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.test", ...args], { cwd: folder });
+    git("init", "-q");
+    git("commit", "-qm", "first", "--allow-empty");
+    const boxServer = await startFakeBoxServer(t);
+    const client = await connectStdioClient(boxServer.url, { extraEnv: { MERGESTORM_SANDBOX_ROOT: folder, MERGESTORM_HOME: path.join(folder, ".mergestorm") } });
+    const call = async (name: string, args: Record<string, unknown>) =>
+      structuredData(await client.callTool({ name, arguments: args }, undefined, { timeout: BOX_REQUEST_TIMEOUT_MS }));
+    const waitFor = async (run_id: unknown, reached: (seen: Record<string, unknown>) => boolean) => {
+      for (;;) {
+        const seen = await call("box_wait", { run_id, wait_s: 1 });
+        if (reached(seen)) return seen;
+      }
+    };
+    const ending = (run_id: unknown) => waitFor(run_id, (seen) => !["starting", "running"].includes(String(seen.status)));
+    const running = async (command: string) => {
+      const { run_id } = await call("box_run", { cwd: folder, command });
+      await waitFor(run_id, (seen) => String(seen.output).includes("ready"));
+      return run_id;
+    };
+    try {
+      const started = await call("box_run", { cwd: folder, command: "echo out; echo err >&2; exit 7" });
+      assert.equal(started.exit_code, null);
+      const ended = await ending(started.run_id);
+      assert.deepEqual([ended.status, ended.command_ran, ended.exit_code, ended.box_id, ended.cwd], ["finished", true, 7, "box1", folder]);
+      assert.deepEqual(String(ended.output).trim().split("\n").sort(), ["err", "out"]);
+
+      const toStop = await running("echo ready; exec sleep 60");
+      await call("box_stop", { run_id: toStop });
+      const stoppedRun = await ending(toStop);
+      assert.deepEqual([stoppedRun.status, stoppedRun.exit_code], ["finished", 143]);
+      assert.equal(((await call("box_list", {})).runs as unknown[]).length, 2);
+
+      await running("trap '' TERM; echo ready; while :; do sleep 0.1; done");
+      const killed = once(boxServer.stopped, "SIGKILL");
+      await client.close();
+      await killed;
     } finally {
       await client.close();
     }

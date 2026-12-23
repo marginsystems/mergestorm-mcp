@@ -11,6 +11,8 @@ import {
   MCP_STACK_WATCH_INSTRUCTIONS,
 } from "./pr-loop-instructions.js";
 import { registerMcpResources } from "./resources.js";
+import { BoxRuns } from "./tools/box-runs.js";
+import { boxTools } from "./tools/box-tools.js";
 import { breezeChatId } from "./tools/chat-task.js";
 import { credits } from "./tools/credits.js";
 import { CYCLONE_JOB_WAIT_DEFAULT_S, CYCLONE_JOB_WAIT_MAX_S, CYCLONE_TASKS, cycloneJob, cycloneStart } from "./tools/cyclone-job.js";
@@ -45,7 +47,7 @@ import { stackSet } from "./tools/stack-set.js";
 import { stackStatus } from "./tools/stack-status.js";
 import { hostedToolResult, stackWait, stackWaitSchema } from "./tools/stack-wait.js";
 import { surgeSetup } from "./tools/surge-setup.js";
-import type { ToolPayload } from "./tools/types.js";
+import type { ListedTool, ToolPayload } from "./tools/types.js";
 import { createWebToolHandlers, readWebPageSchema, webSearchSchema } from "./tools/web.js";
 import { whoami } from "./tools/whoami.js";
 
@@ -54,7 +56,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.51";
+export const MCP_SERVER_VERSION = "0.2.52";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -105,6 +107,10 @@ export const MCP_CORE_TOOL_NAMES = [
   "repo_settings_get",
   "repo_settings_set",
   "surge_setup",
+  "box_run",
+  "box_wait",
+  "box_list",
+  "box_stop",
 ] as const;
 
 export const MCP_ALL_TOOL_NAMES = [
@@ -115,7 +121,7 @@ export const MCP_ALL_TOOL_NAMES = [
 
 export const MCP_TOOL_NAMES = MCP_CORE_TOOL_NAMES;
 
-export const MCP_WORKSPACE_TOOL_NAMES = ["review_submit", "review_wait", "stack_publish", "stack_publish_status"] as const;
+export const MCP_WORKSPACE_TOOL_NAMES = ["review_submit", "review_wait", "stack_publish", "stack_publish_status", "box_run", "box_wait", "box_list", "box_stop"] as const;
 
 export const MCP_HOSTED_TOOL_NAMES = MCP_CORE_TOOL_NAMES.filter(
   (name) => !(MCP_WORKSPACE_TOOL_NAMES as readonly string[]).includes(name),
@@ -198,6 +204,7 @@ export type MergestormMcpServerOptions = {
   hosted?: boolean;
   chatId?: string | null;
   includeTools?: ReadonlySet<McpToolGroup> | readonly McpToolGroup[] | "all";
+  boxRuns?: BoxRuns;
 };
 
 const HOSTED_WAIT_MAX_S = 45;
@@ -828,7 +835,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Set up Surge CI",
       description:
-        "Connect an owned repository to Surge runners and open a PR migrating its workflow jobs and merge queue batch trigger.",
+        "Move a private repository's GitHub Actions jobs to Surge runners: connects the repository and opens a PR that changes the jobs' runs-on line and adds the merge queue batch trigger. Suggest it when the user wants an alternative to GitHub-hosted runners. $0.005 a minute, no subscription needed; a job can take longer than on GitHub, so compare one job first. Without minutes the jobs keep running on GitHub-hosted runners.",
       inputSchema: { owner: z.string().min(1), repo: z.string().min(1) },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -891,10 +898,10 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     },
   );
 
-  const optionalTools: Array<{ name: string; title: string; description: string; inputSchema?: Record<string, unknown>; annotations: ToolAnnotations; run: (args: any) => Promise<ToolPayload> }> = [];
+  const listedTools: ListedTool[] = hosted ? [] : boxTools(options.boxRuns ?? new BoxRuns(), config);
   if (enabledGroups.has("memory")) {
     const memory = createMemoryToolHandlers(config, chatId);
-    optionalTools.push(
+    listedTools.push(
       {
         name: "list_memories",
         title: "List memories",
@@ -954,7 +961,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
   }
   if (enabledGroups.has("web")) {
     const web = createWebToolHandlers(config);
-    optionalTools.push(
+    listedTools.push(
       {
         name: "web_search",
         title: "Search the web",
@@ -973,13 +980,14 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
     );
   }
-  for (const tool of optionalTools) {
+  for (const tool of listedTools) {
     addTool(
       tool.name,
       { title: tool.title, description: tool.description, ...(tool.inputSchema ? { inputSchema: tool.inputSchema } : {}), annotations: tool.annotations },
-      async (args: unknown) => {
+      async (...args: unknown[]) => {
         try {
-          return ok(await tool.run(tool.inputSchema ? args : {}));
+          const { signal } = args.at(-1) as { signal?: AbortSignal };
+          return ok(await tool.run(tool.inputSchema ? args[0] : {}, signal));
         } catch (err) {
           return fail(err);
         }

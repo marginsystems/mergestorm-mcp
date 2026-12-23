@@ -4,16 +4,32 @@
   "title": "Mergestorm",
   "description": "Software factory for AI agents: issue and PR reviews, auto-fixes, stacked PRs and a merge queue.",
   "websiteUrl": "https://mergestorm.ai",
+  "icons": [
+    {
+      "src": "https://mergestorm.ai/images/android-chrome-192x192.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "192x192"
+      ]
+    },
+    {
+      "src": "https://mergestorm.ai/images/android-chrome-512x512.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
   "repository": {
     "url": "https://github.com/marginsystems/mergestorm-mcp",
     "source": "github"
   },
-  "version": "0.2.51",
+  "version": "0.2.52",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "mergestorm-mcp",
-      "version": "0.2.51",
+      "version": "0.2.52",
       "transport": {
         "type": "stdio"
       }
