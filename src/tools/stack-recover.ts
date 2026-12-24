@@ -24,18 +24,22 @@ export const stackRecoverSchema = {
   stack_id: z.string().min(1),
   action: z.enum(STACK_RECOVER_ACTIONS),
   expected_head_sha: z.string().regex(/^[0-9a-fA-F]{7,40}$/).optional(),
+  reopen: z.boolean().optional().describe(
+    "Only with ensure_land_pr: open a land PR again after someone closed the last one without merging. Set it only when the human said this work should still land.",
+  ),
 };
 
 export type StackRecoverInput = {
   stack_id: string;
   action: StackRecoverAction;
   expected_head_sha?: string;
+  reopen?: boolean;
 };
 
 export type StackRecoverDeps = {
   getEnrichedStack?: (stackId: string, cfg?: Config) => Promise<StackDto | null>;
   resumeSeam?: (stackId: string, cfg?: Config) => Promise<ResumeSeamResult>;
-  ensureLandPr?: (stackId: string, cfg?: Config) => Promise<EnsureLandPrResult>;
+  ensureLandPr?: (stackId: string, cfg?: Config, opts?: { reopen?: boolean }) => Promise<EnsureLandPrResult>;
   syncStack?: (stackId: string, cfg?: Config) => Promise<SyncStackResult>;
 };
 
@@ -65,6 +69,10 @@ function errorPayload(
   };
 }
 
+function askBeforeReopen(stackId: string): string {
+  return `Ask the human whether stack ${stackId} should still land: its land PR was closed without merging. Only on their yes, call stack_recover with action "ensure_land_pr" and reopen true.`;
+}
+
 function syncNextAction(stackId: string, stack: StackDto): string | null {
   if (stack.archivedAt) return null;
   const state = stackBlockers(stack, []);
@@ -77,6 +85,9 @@ function syncNextAction(stackId: string, stack: StackDto): string | null {
   if (state.repair?.kind === "land_pr_unavailable") {
     if (isTrunkMissingDetail(state.repair.detail)) return null;
     return `Call stack_recover with action "ensure_land_pr" for stack ${stackId}, then watch with stack_wait.`;
+  }
+  if (state.repair?.kind === "land_pr_closed") {
+    return askBeforeReopen(stackId);
   }
   if (state.repair?.kind === "unit_abandoned" || state.repair?.kind === "auto_land_switched_off") {
     return null;
@@ -242,7 +253,7 @@ export async function stackRecover(
     }
 
     if (input.action === "ensure_land_pr") {
-      const result = await (deps.ensureLandPr ?? ensureLandPr)(stackId, cfg);
+      const result = await (deps.ensureLandPr ?? ensureLandPr)(stackId, cfg, { reopen: input.reopen === true });
       const watch = stackWatchObligation({ stackId, terminal: null, unread: true, freshCursor: true });
       const pr = typeof result.landPrNumber === "number"
         ? result.landPrNumber
@@ -334,6 +345,19 @@ export async function stackRecover(
           confirmed_landed: false,
           next_action: null,
           watch,
+        },
+      );
+    }
+    if (err instanceof CommandError && err.code === "land_pr_closed") {
+      const nextAction = askBeforeReopen(stackId);
+      return errorPayload(
+        "land_pr_closed",
+        `Refused ${input.action} on stack ${stackId}: its land PR was closed without merging, so it stays closed. ${nextAction}`,
+        {
+          stack_id: stackId,
+          action: input.action,
+          next_action: nextAction,
+          watch: stackWatchObligation({ stackId, terminal: null, unread: true, freshCursor: true }),
         },
       );
     }

@@ -425,6 +425,7 @@ test("hostedToolResult supplies actionable next_action across hosted attention r
     [{ kind: "seam_review_stuck", prNumber: 12, headSha: "abc", branch: "feat", seamState: "reviewing", steps: "Click continue" }, /click Continue/],
     [{ kind: "restack_failed", prNumber: 12, headSha: "abc", branch: "feat", liveParent: "main", restackKind: "api_error", steps: "mg stack restack" }, /stack_restack/],
     [{ kind: "unit_abandoned", prNumber: 12, headSha: "abc", branch: "feat", steps: "Do not retarget" }, /Do not retarget PR bases/],
+    [{ kind: "land_pr_closed", prNumber: 12, headSha: "abc", branch: "feat", detail: null, steps: "mg stack ensure-land-pr stack-1" }, /Ask the human.*Only on their yes.*ensure_land_pr.*reopen true/],
   ];
   for (const [repair, expected] of cases) {
     const data = { stack: { id: "stack-1" }, repair, watch: openWatch };

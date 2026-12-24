@@ -141,7 +141,7 @@ describe("handlers", { concurrency: false }, () => {
 
   test("stack_adopt surfaces the server's Surge message and reason under the published code", async () => {
     const message =
-      "Install the Mergestorm Surge GitHub App to adopt this pull request. Surge is the write app: adopt, restack, the merge queue, and Auto land all run through it. Install it from Agents.";
+      "Install the Mergestorm Surge GitHub App to adopt this pull request. Surge is the write app: adopt, restack, the merge queue, and Auto land all run through it. Install it in Settings → CI runners.";
     mockFetch(400, { error: "cyclone_not_connected", reason: "surge_not_connected", message });
     const result = await stackAdopt({ owner: "acme", repo: "widgets", pr_number: 42 }, cfg);
     assert.equal(result.isError, true);

@@ -74,6 +74,7 @@ export function configureStdioClientHeader(
 }
 
 if (isDirectEntrypoint()) {
+  process.env.NoDefaultCurrentDirectoryInExePath = "1";
   configureStdioClientHeader(`mergestorm-mcp/${MCP_SERVER_VERSION}`);
   const boxRuns = new BoxRuns();
   const server = createMergestormMcpServer({ includeTools: resolveStdioToolGroups(), boxRuns });

@@ -113,6 +113,8 @@ function hostedRepairNextAction(repair: StackRepairHint): string {
       return repair.detail && /head invalid|branch.*(missing|deleted|not found)|reference does not exist|no_branch/i.test(repair.detail)
         ? "Tell the human to restore the unit branch from the closed land PR or decide whether to close the stack."
         : "Call stack_recover with action \"ensure_land_pr\" if the unit branch still exists; if it is missing, tell the human to restore it from the closed land PR.";
+    case "land_pr_closed":
+      return "Ask the human whether this work should still land. Only on their yes, call stack_recover with action \"ensure_land_pr\" and reopen true to open a land PR again; otherwise leave it closed.";
     case "ci_unreadable":
       return "Tell the human to grant the Mergestorm GitHub App permission to read checks on this repository.";
     case "members_remaining":

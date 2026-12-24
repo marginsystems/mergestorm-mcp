@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, test, type TestContext } from "node:test";
@@ -143,6 +143,19 @@ test("a folder outside the sandbox, a file and a relative path start nothing", a
   }
   assert.equal(z.object(boxRunSchema).safeParse({ cwd: "app", command: "x" }).success, false);
   assert.equal(z.object(boxRunSchema).safeParse({ cwd: folder, command: "x", env: ["TOKEN=abc"] }).success, false);
+  assert.equal(started, 0);
+});
+
+test("a folder whose repository reaches outside the sandbox starts nothing", async (t) => {
+  let started = 0;
+  const runs = runsWith(t, async () => (started += 1));
+  execFileSync("git", ["init", "-q"], { cwd: folder });
+  const app = path.join(folder, "app");
+  mkdirSync(app);
+  process.env.MERGESTORM_SANDBOX_ROOT = app;
+  const result = await boxRun(runs, { cwd: app, command: "x" }, cfg);
+  assert.equal(result.isError, true);
+  assert.match(result.summary, /^The command did not run.*outside the configured sandbox root/);
   assert.equal(started, 0);
 });
 

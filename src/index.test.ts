@@ -4,7 +4,7 @@ import { ErrorCode,McpError } from "@modelcontextprotocol/sdk/types.js";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -495,6 +495,26 @@ describe("boxes over stdio", { concurrency: false }, () => {
       await client.close();
     }
   });
+});
+
+test("the stdio server starts git with the working folder left out of the Windows program search", { timeout: stdioTestTimeout(1), skip: process.platform === "win32" }, async (t) => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "mcp-stdio-git-")));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const [repo, bin, log] = ["repo", "bin", "log"].map((name) => path.join(base, name));
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  execFileSync(realGit, ["init", "-q", repo]);
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho "$NoDefaultCurrentDirectoryInExePath $*" >> "${log}"\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+  const client = await connectStdioClient("http://127.0.0.1:1", {
+    extraEnv: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, MERGESTORM_SANDBOX_ROOT: repo, MERGESTORM_HOME: path.join(base, "home") },
+  });
+  try {
+    await client.callTool({ name: "stack_publish", arguments: { cwd: repo } }, undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
+  } finally {
+    await client.close();
+  }
+  const starts = readFileSync(log, "utf8").trim().split("\n");
+  assert.deepEqual(starts.filter((line) => !line.startsWith("1 ")), []);
 });
 
 describe("build-output", { concurrency: false }, () => {

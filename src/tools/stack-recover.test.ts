@@ -183,6 +183,52 @@ test("stack_recover ensure_land_pr refuses missing trunk or missing unit with ne
   assert.match(String(created.data.next_action), /#99.*stack_wait/);
 });
 
+test("stack_recover sync asks the human before opening a closed land PR again (#10617)", async () => {
+  const stack = makeStack({
+    layers: [{ ...makeStack().layers[0]!, state: "merged" }],
+    unit: {
+      id: "u-4",
+      uNumber: 4,
+      branch: "mg-stack-4",
+      landTarget: "main",
+      state: "growing",
+      landPrNumber: 99,
+      landingBlockReason: "landing blocked: land_pr_closed: land PR #99 was closed without merging at abcdef0",
+      members: [],
+      landPr: null,
+    },
+  });
+  const synced = await stackRecover({ stack_id: "stack-1", action: "sync" }, {}, {
+    getEnrichedStack: async () => stack,
+    syncStack: async () => ({ stack, deleted: false }),
+  });
+  assert.notEqual(synced.isError, true);
+  assert.match(String(synced.data.next_action), /^Ask the human.*closed without merging.*Only on their yes.*"ensure_land_pr" and reopen true/);
+
+  const sent: unknown[] = [];
+  const refused = await stackRecover({ stack_id: "stack-1", action: "ensure_land_pr" }, {}, {
+    getEnrichedStack: async () => stack,
+    ensureLandPr: async (_id, _cfg, opts) => {
+      sent.push(opts);
+      throw new CommandError("Land PR #99 was closed without merging", 1, "land_pr_closed");
+    },
+  });
+  assert.equal(refused.isError, true);
+  assert.equal((refused.data.error as { code: string }).code, "land_pr_closed");
+  assert.match(String(refused.data.next_action), /^Ask the human.*reopen true/);
+
+  const reopened = await stackRecover({ stack_id: "stack-1", action: "ensure_land_pr", reopen: true }, {}, {
+    getEnrichedStack: async () => stack,
+    ensureLandPr: async (_id, _cfg, opts) => {
+      sent.push(opts);
+      return { landPrNumber: 100, created: true };
+    },
+  });
+  assert.notEqual(reopened.isError, true);
+  assert.match(String(reopened.data.next_action), /Land PR #100 opened/);
+  assert.deepEqual(sent, [{ reopen: false }, { reopen: true }]);
+});
+
 test("stack_recover distinguishes closed or missing stacks from a confirmed landing", async () => {
   const missing = await stackRecover({ stack_id: "stack-1", action: "sync" }, {}, {
     getEnrichedStack: async () => null,

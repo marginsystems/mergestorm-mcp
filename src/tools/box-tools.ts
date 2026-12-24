@@ -4,7 +4,7 @@ import { BOX_SIZES, boxFailureText, createBoxApi, loadConfig, runOptions, worktr
 import { z } from "zod";
 import type { LogPart } from "./box-log.js";
 import { boxRunStatus, type BoxRun, type BoxRuns } from "./box-runs.js";
-import { assertInsideSandbox } from "./sandbox.js";
+import { assertInsideSandbox, assertRepositoryInsideSandbox } from "./sandbox.js";
 import type { ListedTool, ToolPayload } from "./types.js";
 
 const WAIT_SLICE_S = 45;
@@ -138,7 +138,7 @@ function optionsOf(input: BoxRunInput): RunOptions {
 export async function boxRun(runs: BoxRuns, input: BoxRunInput, cfg?: Config, signal?: AbortSignal): Promise<ToolPayload> {
   let run: BoxRun;
   try {
-    const cwd = await assertInsideSandbox(input.cwd);
+    const cwd = await assertRepositoryInsideSandbox(input.cwd);
     if (!(await stat(cwd)).isDirectory()) throw new Error("cwd is not a folder");
     run = await runs.start(cwd, optionsOf(input), cfg);
   } catch (error) {

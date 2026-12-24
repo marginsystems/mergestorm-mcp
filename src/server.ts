@@ -56,7 +56,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.54";
+export const MCP_SERVER_VERSION = "0.2.55";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -752,7 +752,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Recover stuck stack state",
       description:
-        "Run bounded recovery on an owned stack: resume_seam (re-queue a stuck seam review), ensure_land_pr (open or find the land PR for a promoted unit), or sync (re-sync topology, CI, and display state). Never closes a stack; refuses moved expected_head_sha, busy agents (for resume_seam/ensure_land_pr), missing trunks, and closed or missing stacks (distinguished from confirmed landing). Returns next_action only when live state supports it.",
+        "Run bounded recovery on an owned stack: resume_seam (re-queue a stuck seam review), ensure_land_pr (open or find the land PR for a promoted unit; one a person closed is opened again only with reopen true, on the human's yes), or sync (re-sync topology, CI, and display state). Never closes a stack; refuses moved expected_head_sha, busy agents (for resume_seam/ensure_land_pr), missing trunks, and closed or missing stacks (distinguished from confirmed landing). Returns next_action only when live state supports it.",
       inputSchema: stackRecoverSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },

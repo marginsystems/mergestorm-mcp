@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -7,6 +8,7 @@ import { CommandError, type ServerPublishResult } from "mergestorm/client";
 import { stackPublish, stackPublishStatus } from "./stack-publish.js";
 
 const CFG = { apiKey: "msk_live_test", apiBase: "https://api.example.test" };
+process.env.MERGESTORM_SANDBOX_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const TARGET = { owner: "acme", repo: "widgets", branch: "dot/feature" };
 
 function published(branch: string, baseBranch: string): ServerPublishResult {
@@ -191,5 +193,35 @@ test("stack_publish and stack_publish_status reject cwd outside MERGESTORM_SANDB
     else process.env.MERGESTORM_SANDBOX_ROOT = previous;
     await rm(sandbox, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("stack_publish refuses a folder whose repository reaches outside MERGESTORM_SANDBOX_ROOT before any git or API call", async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), "mcp-publish-repo-"));
+  const app = path.join(repo, "app");
+  await mkdir(app);
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  const previous = process.env.MERGESTORM_SANDBOX_ROOT;
+  process.env.MERGESTORM_SANDBOX_ROOT = app;
+  let calls = 0;
+  try {
+    const refused = await stackPublish({ ...TARGET, cwd: app, base: "main", title: "t", body: "" }, CFG, {
+      discoverTrunk: () => {
+        calls += 1;
+        return "main";
+      },
+      publishBranchServerSide: async () => {
+        calls += 1;
+        return published("dot/feature", "main");
+      },
+    });
+    assert.equal(refused.isError, true);
+    assert.equal((refused.data.error as { code: string }).code, "usage");
+    assert.match(refused.summary, /MERGESTORM_SANDBOX_ROOT/);
+    assert.equal(calls, 0);
+  } finally {
+    if (previous === undefined) delete process.env.MERGESTORM_SANDBOX_ROOT;
+    else process.env.MERGESTORM_SANDBOX_ROOT = previous;
+    await rm(repo, { recursive: true, force: true });
   }
 });
