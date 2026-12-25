@@ -46,6 +46,7 @@ describe("handlers", { concurrency: false }, () => {
     merge_queue_batch_size: 4,
     merge_queue_lands_alone_paths: ["**/migrations/**", "db/migrate/**", ".github/workflows/**"],
     merge_queue_overdrive: false,
+    merge_queue_stewardess: false,
     issue_review_enabled: false,
     cyclone_connected: true,
     github_connected: true,
@@ -211,6 +212,7 @@ describe("handlers", { concurrency: false }, () => {
     }
     await assert.rejects(() => settingsSet({ merge_queue_batch_enabled: "on" }, cfg), /merge_queue_batch_enabled takes a boolean/);
     await assert.rejects(() => settingsSet({ merge_queue_overdrive: "on" }, cfg), /merge_queue_overdrive takes a boolean/);
+    await assert.rejects(() => settingsSet({ merge_queue_stewardess: "on" }, cfg), /merge_queue_stewardess takes a boolean/);
     await assert.rejects(() => settingsSet({ issue_review_enabled: "on" }, cfg), /issue_review_enabled takes a boolean/);
     assert.equal(calls, 1);
   });

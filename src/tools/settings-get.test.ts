@@ -63,6 +63,7 @@ describe("handlers", { concurrency: false }, () => {
     merge_queue_batch_size: 4,
     merge_queue_lands_alone_paths: ["**/migrations/**", "db/migrate/**", ".github/workflows/**"],
     merge_queue_overdrive: false,
+    merge_queue_stewardess: false,
     issue_review_enabled: false,
     cyclone_connected: true,
     github_connected: true,

@@ -56,7 +56,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.55";
+export const MCP_SERVER_VERSION = "0.2.56";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -816,6 +816,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
         merge_queue_batch_size: z.number().int().min(BATCH_SIZE_ROW.min).max(BATCH_SIZE_ROW.max).nullable().optional(),
         merge_queue_lands_alone_paths: z.array(z.string()).nullable().optional(),
         merge_queue_overdrive: z.boolean().nullable().optional(),
+        merge_queue_stewardess: z.boolean().nullable().optional(),
         issue_review: z.boolean().nullable().optional(),
         issue_auto_review: z.boolean().nullable().optional(),
       },

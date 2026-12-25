@@ -1,10 +1,11 @@
 import { REVIEW_JOB_ENVELOPE_SCHEMA } from "mergestorm/client";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir,mkdtemp,readdir,rm,writeFile } from "node:fs/promises";
+import { appendFileSync,cpSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
+import { mkdir,mkdtemp,readdir,rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach,describe,test } from "node:test";
+import { after,afterEach,describe,test } from "node:test";
 import { MCP_PR_WAIT_DEFAULT_S,MCP_WAIT_CEILING_S,reviewSubmit,waitTimeoutMs } from "./review-submit.js";
 
 describe("review-submit", { concurrency: false }, () => {
@@ -69,22 +70,52 @@ describe("review-write", { concurrency: false }, () => {
     }
   });
 
-  async function repoWithReviewDiff(prefix: string): Promise<{ root: string; repo: string }> {
+  const templates = new Map<(repo: string) => void, string>();
+
+  after(() => {
+    for (const template of templates.values()) rmSync(template, { recursive: true, force: true });
+  });
+
+  function git(cwd: string, ...args: string[]): void {
+    execFileSync("git", args, { cwd });
+  }
+
+  function write(repo: string, files: Record<string, string>): void {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      writeFileSync(path.join(repo, file), text);
+    }
+  }
+
+  function repoWith(branch: string, base: Record<string, string>, change?: (repo: string) => void): (repo: string) => void {
+    return (repo) => {
+      git(repo, "init", "-q", "--template=", "-b", branch);
+      appendFileSync(path.join(repo, ".git/config"), "[core]\n\tcheckStat = minimal\n\ttrustctime = false\n[user]\n\temail = test@example.com\n\tname = Test\n");
+      write(repo, base);
+      git(repo, "add", ".");
+      git(repo, "commit", "-qm", "fixture");
+      if (!change) return;
+      git(repo, "checkout", "-q", "-b", "feature");
+      change(repo);
+      git(repo, "commit", "-qam", "change");
+    };
+  }
+
+  async function copyOfRepo(prefix: string, build: (repo: string) => void): Promise<{ root: string; repo: string }> {
+    let template = templates.get(build);
+    if (template === undefined) {
+      template = mkdtempSync(path.join(os.tmpdir(), "mcp-template-"));
+      templates.set(build, template);
+      build(template);
+    }
     const root = await mkdtemp(path.join(os.tmpdir(), prefix));
     const repo = path.join(root, "repo");
-    await mkdir(repo);
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
-    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
-    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
-    await writeFile(path.join(repo, "README.md"), "fixture\n");
-    execFileSync("git", ["add", "README.md"], { cwd: repo });
-    execFileSync("git", ["commit", "-qm", "fixture"], { cwd: repo });
-    execFileSync("git", ["checkout", "-q", "-b", "feature"], { cwd: repo });
-    await writeFile(path.join(repo, "README.md"), "fixture\nchanged\n");
-    execFileSync("git", ["add", "README.md"], { cwd: repo });
-    execFileSync("git", ["commit", "-qm", "change"], { cwd: repo });
+    cpSync(template, repo, { recursive: true, preserveTimestamps: true });
     return { root, repo };
   }
+
+  const changedReadme = repoWith("main", { "README.md": "fixture\n" }, (repo) => write(repo, { "README.md": "fixture\nchanged\n" }));
+  const repoWithReviewDiff = (prefix: string) => copyOfRepo(prefix, changedReadme);
 
   function mockReviewFetch(
     responses: { status: number; body: unknown; raw?: boolean; headers?: Record<string, string> }[],
@@ -270,23 +301,13 @@ describe("review-write", { concurrency: false }, () => {
     });
 
     test("review_submit auto-collect drops tracked files outside the sandbox root", async () => {
-      const root = await mkdtemp(path.join(os.tmpdir(), "mcp-sandbox-"));
-      const repo = path.join(root, "repo");
+      const { root, repo } = await copyOfRepo(
+        "mcp-sandbox-",
+        repoWith("main", { "README.md": "fixture\n", "pkg/code.ts": "export const x = 1;\n" }, (changed) =>
+          write(changed, { "README.md": "fixture\nsecret\n", "pkg/code.ts": "export const x = 2;\n" }),
+        ),
+      );
       const sandbox = path.join(repo, "pkg");
-      await mkdir(repo);
-      await mkdir(sandbox);
-      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
-      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
-      execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
-      await writeFile(path.join(repo, "README.md"), "fixture\n");
-      await writeFile(path.join(sandbox, "code.ts"), "export const x = 1;\n");
-      execFileSync("git", ["add", "."], { cwd: repo });
-      execFileSync("git", ["commit", "-qm", "fixture"], { cwd: repo });
-      execFileSync("git", ["checkout", "-q", "-b", "feature"], { cwd: repo });
-      await writeFile(path.join(repo, "README.md"), "fixture\nsecret\n");
-      await writeFile(path.join(sandbox, "code.ts"), "export const x = 2;\n");
-      execFileSync("git", ["add", "."], { cwd: repo });
-      execFileSync("git", ["commit", "-qm", "change"], { cwd: repo });
 
       process.env.MERGESTORM_SANDBOX_ROOT = sandbox;
       try {
@@ -309,19 +330,10 @@ describe("review-write", { concurrency: false }, () => {
     });
 
     test("review_submit reviews a deletion-only branch instead of reporting no_changes", async () => {
-      const root = await mkdtemp(path.join(os.tmpdir(), "mcp-delete-"));
-      const repo = path.join(root, "repo");
-      await mkdir(repo);
-      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
-      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
-      execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
-      await writeFile(path.join(repo, "auth.ts"), "export const check = true;\n");
-      await writeFile(path.join(repo, "keep.ts"), "export const keep = 1;\n");
-      execFileSync("git", ["add", "."], { cwd: repo });
-      execFileSync("git", ["commit", "-qm", "fixture"], { cwd: repo });
-      execFileSync("git", ["checkout", "-q", "-b", "feature"], { cwd: repo });
-      execFileSync("git", ["rm", "-q", "auth.ts"], { cwd: repo });
-      execFileSync("git", ["commit", "-qm", "remove auth check"], { cwd: repo });
+      const { root, repo } = await copyOfRepo(
+        "mcp-delete-",
+        repoWith("main", { "auth.ts": "export const check = true;\n", "keep.ts": "export const keep = 1;\n" }, (changed) => rmSync(path.join(changed, "auth.ts"))),
+      );
 
       process.env.MERGESTORM_SANDBOX_ROOT = root;
       try {
@@ -344,15 +356,7 @@ describe("review-write", { concurrency: false }, () => {
     });
 
     test("review_submit on a clean master-only tree returns no_changes", async () => {
-      const root = await mkdtemp(path.join(os.tmpdir(), "mcp-master-clean-"));
-      const repo = path.join(root, "repo");
-      await mkdir(repo);
-      execFileSync("git", ["init", "-q", "-b", "master"], { cwd: repo });
-      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
-      execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
-      await writeFile(path.join(repo, "README.md"), "fixture\n");
-      execFileSync("git", ["add", "README.md"], { cwd: repo });
-      execFileSync("git", ["commit", "-qm", "fixture"], { cwd: repo });
+      const { root, repo } = await copyOfRepo("mcp-master-clean-", repoWith("master", { "README.md": "fixture\n" }));
 
       process.env.MERGESTORM_SANDBOX_ROOT = root;
       try {

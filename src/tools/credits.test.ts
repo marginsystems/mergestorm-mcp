@@ -26,7 +26,7 @@ describe("handlers", { concurrency: false }, () => {
   };
 
   let originalFetch: typeof globalThis.fetch | undefined;
-  let originalApiKey: string | undefined;
+  const originalApiKey = process.env.MERGESTORM_API_KEY;
 
   afterEach(() => {
     if (originalFetch) {
@@ -35,7 +35,6 @@ describe("handlers", { concurrency: false }, () => {
     }
     if (originalApiKey === undefined) delete process.env.MERGESTORM_API_KEY;
     else process.env.MERGESTORM_API_KEY = originalApiKey;
-    originalApiKey = undefined;
   });
 
   function mockFetch(

@@ -3,6 +3,7 @@ import {
   CommandError,
   isCommandErrorCode,
   loadConfig,
+  queueEntryNote,
   rateLimitedMessage,
   REVIEW_EXIT,
   type Config,
@@ -13,8 +14,7 @@ import type { ToolPayload } from "./types.js";
 function entrySummary(entry: MergeQueueEntryDto): string {
   const prNumber = entry.bounceDetail?.prNumber;
   const repo = `${entry.owner}/${entry.repo}${prNumber ? `#${prNumber}` : ""}`;
-  const reason =
-    entry.bounceDetail?.kind ?? entry.bounceReason ?? entry.waitReason ?? undefined;
+  const reason = entry.bounceDetail?.kind ?? entry.bounceReason ?? queueEntryNote(entry, Date.now()) ?? undefined;
   const sha = entry.bounceDetail?.headSha ?? entry.verifyHeadSha ?? undefined;
   return [
     entry.state,
@@ -22,7 +22,14 @@ function entrySummary(entry: MergeQueueEntryDto): string {
     `stack ${entry.stackId}`,
     reason,
     sha?.slice(0, 7),
+    entry.alone?.text,
   ].filter(Boolean).join(" · ");
+}
+
+function queueSummary(entries: readonly MergeQueueEntryDto[]): string {
+  return entries
+    .map((entry) => (entry.stewardess ? `${entrySummary(entry)}\n  Stewardess: ${entry.stewardess.text}` : entrySummary(entry)))
+    .join("\n");
 }
 
 export async function queueStatus(stackId?: string, cfg?: Config): Promise<ToolPayload> {
@@ -80,7 +87,7 @@ export async function queueStatus(stackId?: string, cfg?: Config): Promise<ToolP
         };
       }
       return {
-        summary: matchingEntries.map(entrySummary).join("\n"),
+        summary: queueSummary(matchingEntries),
         data: { entries: matchingEntries },
       };
     }
@@ -89,7 +96,7 @@ export async function queueStatus(stackId?: string, cfg?: Config): Promise<ToolP
       summary:
         entries.length === 0
           ? "No merge queue entries (live or bounced)"
-          : entries.map(entrySummary).join("\n"),
+          : queueSummary(entries),
       data: { entries },
     };
   } catch (err) {

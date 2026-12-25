@@ -39,6 +39,37 @@ describe("handlers", { concurrency: false }, () => {
       });
   }
 
+  test("queue_status says why an entry runs alone and drops the batch note that repeats it", async () => {
+    const base = { stackId: "stack-1", owner: "acme", repo: "widgets", position: 1 };
+    const held = "held out of batches: is a multi-PR stack; runs alone once the 1 older entry ahead of it has landed or bounced";
+    const alone = (text: string) => ({ kind: "several_open_prs", text });
+    mockFetch(200, {
+      entries: [
+        { ...base, id: "q1", state: "waiting", waitReason: "ci_pending on #42", alone: alone("Running alone: because") },
+        { ...base, id: "q2", state: "queued", waitReason: held, alone: alone("Will run alone: because") },
+        { ...base, id: "q3", state: "queued", waitReason: held },
+      ],
+    });
+    const result = await queueStatus(undefined, cfg);
+    assert.deepEqual(result.summary.split("\n"), [
+      "waiting · acme/widgets · stack stack-1 · ci_pending on #42 · Running alone: because",
+      "queued · acme/widgets · stack stack-1 · Will run alone: because",
+      `queued · acme/widgets · stack stack-1 · ${held}`,
+    ]);
+  });
+
+  test("queue_status names the CI job an entry waits for when it has no other note", async () => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000 - 1_000).toISOString();
+    const checks = [{ name: "CI scope", state: "queued", startedAt: minutesAgo(16), completedAt: null }];
+    const base = { stackId: "stack-1", owner: "acme", repo: "widgets", position: 1, state: "running", ci: { sha: "abc", observedAt: minutesAgo(1), checks } };
+    mockFetch(200, { entries: [{ ...base, id: "q1", waitReason: null }, { ...base, id: "q2", waitReason: "updating #42 from main" }] });
+    const result = await queueStatus(undefined, cfg);
+    assert.deepEqual(result.summary.split("\n"), [
+      'running · acme/widgets · stack stack-1 · waiting on "CI scope", queued for 16m (0 of 1 checks passed)',
+      "running · acme/widgets · stack stack-1 · updating #42 from main",
+    ]);
+  });
+
   test("queue_status lists live entries over the Bearer queue endpoint", async () => {
     originalFetch ??= globalThis.fetch;
     let requestUrl = "";
@@ -66,6 +97,17 @@ describe("handlers", { concurrency: false }, () => {
     assert.equal(result.summary, "waiting · acme/widgets · stack stack-1");
     const entries = result.data.entries as Array<{ id: string }>;
     assert.equal(entries[0]?.id, "queue-1");
+  });
+
+  test("queue_status prints the stewardess's advice under its entry", async () => {
+    const entry = { id: "queue-1", stackId: "stack-1", owner: "acme", repo: "widgets", state: "queued", position: 1 };
+    const stewardess = { text: "Keep apart from #12: both change the claim function.", at: "2026-12-24T20:00:00Z" };
+    mockFetch(200, { entries: [{ ...entry, stewardess }, { ...entry, id: "queue-2", stackId: "stack-2", stewardess: null }] });
+    const result = await queueStatus(undefined, cfg);
+    assert.equal(
+      result.summary,
+      "queued · acme/widgets · stack stack-1\n  Stewardess: Keep apart from #12: both change the claim function.\nqueued · acme/widgets · stack stack-2",
+    );
   });
 
   test("queue_status describes bounced entries with kind and head sha", async () => {
