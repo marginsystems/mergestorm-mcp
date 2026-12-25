@@ -8,7 +8,7 @@ import { CommandError, type ServerPublishResult } from "mergestorm/client";
 import { stackPublish, stackPublishStatus } from "./stack-publish.js";
 
 const CFG = { apiKey: "msk_live_test", apiBase: "https://api.example.test" };
-process.env.MERGESTORM_SANDBOX_ROOT = path.resolve(import.meta.dirname, "../../../..");
+process.env.MERGESTORM_SANDBOX_ROOT = path.parse(process.cwd()).root;
 const TARGET = { owner: "acme", repo: "widgets", branch: "dot/feature" };
 
 function published(branch: string, baseBranch: string): ServerPublishResult {

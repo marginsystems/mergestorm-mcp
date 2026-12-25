@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, test, type TestContext } from "node:test";
-import { BoxApiError, runOnBox, type Box, type BoxApi, type RunOptions } from "mergestorm/client";
+import { BoxApiError, boxKey, runOnBox, type Box, type BoxApi, type RunOptions } from "mergestorm/client";
 import { z } from "zod";
 import { BoxRuns } from "./box-runs.js";
 import { boxList, boxRun, boxRunSchema, boxStop, boxTools, boxWait } from "./box-tools.js";
@@ -60,7 +60,20 @@ test("a failing command is a normal result with its exit code, its box and its o
   assert.equal(result.summary, `The command ran in Mergestorm box box1 (${folder}) and exited with 1.`);
   const { status, command_ran, exit_code, box_id, output, omitted_bytes, next_args } = result.data;
   assert.deepEqual([status, command_ran, exit_code, box_id, output, omitted_bytes, next_args], ["finished", true, 1, "box1", "1 failing\n", 0, null]);
-  assert.deepEqual(seen, { command: "npm test", slots: 4, sizeGiven: true, setup: false, env: ["CI"], fetch: ["dist/**"], timeoutSeconds: 90, waitSeconds: 1800 });
+  assert.deepEqual(seen, { command: "npm test", slots: 4, machine: "linux", sizeGiven: true, setup: false, env: ["CI"], fetch: ["dist/**"], timeoutSeconds: 90, waitSeconds: 1800 });
+});
+
+test("size nvidia asks for the machine with the card", async (t) => {
+  const seen: RunOptions[] = [];
+  const runs = runsWith(t, async (deps, options) => {
+    seen.push(options);
+    inBox(deps, 0);
+    return 0;
+  });
+  await boxRun(runs, { cwd: folder, command: "node fps.mjs", size: "nvidia", wait_s: 5 }, cfg);
+  assert.deepEqual([seen[0]!.machine, seen[0]!.slots, seen[0]!.sizeGiven], ["nvidia", 2, true]);
+  const tool = boxTools(runs).find((listed) => listed.name === "box_run")!;
+  assert.match(tool.description, /real graphics card.*Windows.*measure-page <address or folder>.*no --use-gl or --use-angle.*renderer names NVIDIA/s);
 });
 
 test("box_run returns at once with the call that waits for the result", async (t) => {
@@ -191,9 +204,30 @@ test("box_stop takes exactly one target, and finds a box by its worktree", async
   execFileSync("git", ["init", "-q"], { cwd: folder });
   assert.equal((await boxStop(runs, { cwd: folder }, cfg, create)).summary, "This worktree has no box.");
   assert.deepEqual(stopped, []);
-  assert.deepEqual((await boxStop(runs, { box_id: "other" }, cfg, create)).data, { stopped: "other" });
+  assert.deepEqual((await boxStop(runs, { box_id: "other" }, cfg, create)).data, { stopped: ["other"] });
   assert.deepEqual(stopped, ["other"]);
-  assert.equal((await boxStop(runs, { cwd: os.tmpdir() }, cfg, create)).isError, true);
+  const outside = await boxStop(runs, { cwd: os.tmpdir() }, cfg, create);
+  assert.deepEqual([outside.isError, outside.data.stopped], [true, []]);
+});
+
+test("box_stop by folder asks for every box of the worktree and names the ones that stay", async (t) => {
+  const home = process.env.MERGESTORM_HOME;
+  process.env.MERGESTORM_HOME = path.join(folder, "home");
+  t.after(() => {
+    if (home === undefined) delete process.env.MERGESTORM_HOME;
+    else process.env.MERGESTORM_HOME = home;
+  });
+  execFileSync("git", ["init", "-q"], { cwd: folder });
+  const keys = [await boxKey(folder, "linux"), await boxKey(folder, "nvidia")];
+  const boxes = [box({ id: "one", workspace_key: keys[0] }), box({ id: "other" }), box({ id: "two", workspace_key: keys[1], machine: "nvidia" })];
+  const runs = runsWith(t, async () => 0);
+  const { stopped, create } = apiWith(boxes);
+  const both = await boxStop(runs, { cwd: folder }, cfg, create);
+  assert.deepEqual([both.isError ?? false, both.data, stopped], [false, { stopped: ["one", "two"] }, ["one", "two"]]);
+  const failing = { list: async () => boxes, stop: async (id: string) => (id === "one" ? Promise.reject(new BoxApiError("Lost the connection", { status: 0 })) : box({ id })) } as unknown as BoxApi;
+  const partly = await boxStop(runs, { cwd: folder }, cfg, () => failing);
+  assert.deepEqual([partly.isError, partly.data.stopped, partly.data.not_stopped], [true, ["two"], ["one"]]);
+  assert.equal(partly.summary, "Did not stop box one: Lost the connection. Asked to stop: box two. Any command in it ends with it.");
 });
 
 test("box_list shows the account's boxes and this server's runs", async (t) => {
@@ -204,7 +238,7 @@ test("box_list shows the account's boxes and this server's runs", async (t) => {
   await boxRun(runs, { cwd: folder, command: "npm test", wait_s: 5 }, cfg);
   const listed = await boxList(runs, cfg, apiWith([box({ size: 4 })]).create);
   assert.equal(listed.summary, "1 box on this account. This MCP server started 1 run, 0 still going.");
-  assert.deepEqual(listed.data.boxes, [{ box_id: "b1", label: "shop", state: "running", waiting_for: null, vcpus: 8, requested_at: "2026-12-23T10:55:00Z" }]);
+  assert.deepEqual(listed.data.boxes, [{ box_id: "b1", label: "shop", state: "running", waiting_for: null, vcpus: 8, machine: "linux", requested_at: "2026-12-23T10:55:00Z" }]);
   const [row] = listed.data.runs as Array<Record<string, unknown>>;
   assert.deepEqual([row!.status, row!.exit_code, row!.box_id, row!.command], ["finished", 2, "box1", "npm test"]);
   const refused = await boxList(runs, cfg, () => ({ list: async () => Promise.reject(new BoxApiError("no", { status: 403, code: "boxes_not_available" })) }) as unknown as BoxApi);

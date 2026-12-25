@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-Current release: `mergestorm-mcp@0.2.56` (requires `mergestorm >= 0.3.92`).
+Current release: `mergestorm-mcp@0.2.57` (requires `mergestorm >= 0.3.93`).
 
 Stdio MCP server for Mergestorm. Default core tools (34 on stdio; 26 on hosted): `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`.
 
@@ -52,10 +52,10 @@ The agent tools start work on the user's own pull requests and repositories (`PO
 
 The box tools (stdio only) run a heavy command (tests, a build, a typecheck, a headless browser) on a Mergestorm machine instead of the user's computer. They are not open to customer accounts yet: on other accounts the command does not run and the result says so. They use the same code as `mergestorm run` and `mergestorm box`:
 
-- `box_run({ cwd, command, size?, setup?, env?, fetch?, timeout_s?, wait_s? })` sends the git worktree at the absolute path `cwd` as it is now and starts `command` in that worktree's box. It returns a `run_id` at once; `wait_s` (up to 45) waits for the result first. Ignored files and uncommitted secret files (`.env`, private keys) are never sent, and a local environment variable goes only when `env` names it. `fetch` brings files back when the command ends.
+- `box_run({ cwd, command, size?, setup?, env?, fetch?, timeout_s?, wait_s? })` sends the git worktree at the absolute path `cwd` as it is now and starts `command` in that worktree's box. `size` is `large` (4 vCPU, default), `full` (8 vCPU) or `nvidia`: a second box of the worktree on Windows with an NVIDIA L4, only to measure or look at graphics, where `measure-page <address or folder>` reports the frame rate of a page. It returns a `run_id` at once; `wait_s` (up to 45) waits for the result first. Ignored files and uncommitted secret files (`.env`, private keys) are never sent, and a local environment variable goes only when `env` names it. `fetch` brings files back when the command ends.
 - `box_wait({ run_id, wait_s?, offset? })` waits up to 45s for the run to end. `status` is `starting`, `running`, `finished`, `did_not_run` or `unknown`, with `command_ran`, `exit_code`, `box_id` and `cwd`. A command that fails is a normal result with its exit code; `did_not_run` and `unknown` are errors. Call it again with `next_args` until that is `null`.
 - `box_list()` lists the account's boxes, from every session, and the runs this server started.
-- `box_stop({ run_id | box_id | cwd })` stops one run (a second call kills it at once), or a whole box by id or by its worktree.
+- `box_stop({ run_id | box_id | cwd })` stops one run (a second call kills it at once), a whole box by id, or every box of a worktree.
 
 A result holds the last 20,000 bytes of the output (2,000 while the command runs). `omitted_bytes` says how much is left out, `offset` reads any other part forward, and `log_file` is the full log on this computer. When no box is free, or the account cannot use boxes, the command does not run at all and the result says so. When the client disconnects, the server kills the runs it started and removes their logs; the box stays for the next run.
 

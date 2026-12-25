@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { BOX_SIZES, boxFailureText, createBoxApi, loadConfig, runOptions, worktreeBox, type Box, type BoxApi, type Config, type RunOptions } from "mergestorm/client";
+import { BOX_SIZES, boxFailureText, createBoxApi, loadConfig, runOptions, stopEach, worktreeBoxes, type Box, type BoxApi, type Config, type RunOptions } from "mergestorm/client";
 import { z } from "zod";
 import type { LogPart } from "./box-log.js";
 import { boxRunStatus, type BoxRun, type BoxRuns } from "./box-runs.js";
@@ -21,7 +21,7 @@ const waitSeconds = z.number().int().min(0).max(WAIT_SLICE_S).optional();
 export const boxRunSchema = {
   cwd: absoluteFolder.describe("Absolute path of the folder to run in, inside the git worktree to send. Each worktree has its own box."),
   command: z.string().trim().min(1).max(20_000).describe("Shell command, run with bash in the same folder of the box."),
-  size: z.enum(["large", "full"]).optional().describe("large is 4 vCPU (default), full is 8 vCPU. A box that already runs keeps its size."),
+  size: z.enum(["large", "full", "nvidia"]).optional().describe("large is 4 vCPU (default), full is 8 vCPU. A box that already runs keeps its size. nvidia is a second box of the worktree: Windows with an NVIDIA L4 and 4 vCPU, only to measure or look at graphics."),
   setup: z.union([z.string().trim().min(1), z.literal(false)]).optional().describe("Command that replaces the automatic dependency install; false skips it."),
   env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(50).optional().describe("Names of local environment variables whose values the command needs. Nothing else from the environment is sent."),
   fetch: z.array(z.string().min(1)).max(20).optional().describe("Files to bring back when the command ends, as patterns relative to cwd, for example dist/**."),
@@ -38,7 +38,7 @@ export const boxWaitSchema = {
 export const boxStopSchema = {
   run_id: z.string().min(1).optional().describe("Stop this run; the box stays."),
   box_id: z.string().min(1).optional().describe("Stop this box and every run in it."),
-  cwd: absoluteFolder.optional().describe("Stop the box of the worktree at this absolute path."),
+  cwd: absoluteFolder.optional().describe("Stop every box of the worktree at this absolute path."),
 };
 
 type InputOf<Shape extends z.ZodRawShape> = z.infer<z.ZodObject<Shape>>;
@@ -127,7 +127,7 @@ async function runPayload(run: BoxRun, offset?: number): Promise<ToolPayload> {
 function optionsOf(input: BoxRunInput): RunOptions {
   return {
     ...runOptions(input.command),
-    ...(input.size ? { slots: BOX_SIZES[input.size], sizeGiven: true } : {}),
+    ...(input.size ? { ...BOX_SIZES[input.size], sizeGiven: true } : {}),
     ...(input.setup !== undefined ? { setup: input.setup } : {}),
     ...(input.env ? { env: input.env } : {}),
     ...(input.fetch ? { fetch: input.fetch } : {}),
@@ -171,6 +171,7 @@ function boxRow(box: Box) {
     state: box.state,
     waiting_for: box.waiting_for,
     vcpus: box.size * VCPUS_PER_SLOT,
+    machine: box.machine ?? "linux",
     requested_at: box.requested_at,
   };
 }
@@ -201,10 +202,14 @@ export async function boxList(runs: BoxRuns, cfg?: Config, createApi: CreateApi 
   }
 }
 
+function nothingStopped(code: string, message: string): ToolPayload {
+  return { summary: message, data: { stopped: [], error: { code, message } }, isError: true };
+}
+
 export async function boxStop(runs: BoxRuns, input: BoxStopInput, cfg?: Config, createApi: CreateApi = createBoxApi, signal?: AbortSignal): Promise<ToolPayload> {
   const { run_id, box_id, cwd } = input;
   if ([run_id, box_id, cwd].filter((value) => value !== undefined).length !== 1) {
-    return refusal("invalid_input", "Name one thing to stop: run_id, box_id or cwd. Nothing was stopped.");
+    return nothingStopped("invalid_input", "Name one thing to stop: run_id, box_id or cwd. Nothing was stopped.");
   }
   if (run_id !== undefined) {
     const run = runs.get(run_id);
@@ -216,12 +221,20 @@ export async function boxStop(runs: BoxRuns, input: BoxStopInput, cfg?: Config, 
   try {
     const folder = cwd === undefined ? null : await assertInsideSandbox(cwd);
     const api = createApi(cfg ?? (await loadConfig()));
-    const id = folder === null ? box_id! : (await worktreeBox(api, folder))?.id;
-    if (!id) return { summary: "This worktree has no box.", data: { stopped: null } };
-    await api.stop(id, signal);
-    return { summary: `Box ${id} was asked to stop. Any command in it ends with it.`, data: { stopped: id } };
+    const boxes: { id: string }[] = folder === null ? [{ id: box_id! }] : await worktreeBoxes(api, folder);
+    if (boxes.length === 0) return { summary: "This worktree has no box.", data: { stopped: [] } };
+    const result = await stopEach(api, boxes, signal);
+    const stopped = result.stopped.map((box) => box.id);
+    const asked = stopped.length ? `Asked to stop: box ${stopped.join(" and box ")}. Any command in it ends with it.` : "";
+    if (result.failed.length === 0) return { summary: asked, data: { stopped } };
+    const message = result.failed.map(({ box, reason }) => sentence(`Did not stop box ${box.id}: ${reason}`)).join(" ");
+    return {
+      summary: [message, asked].filter(Boolean).join(" "),
+      data: { stopped, not_stopped: result.failed.map(({ box }) => box.id), error: { code: "box_stop_failed", message } },
+      isError: true,
+    };
   } catch (error) {
-    return refusal("box_stop_failed", boxFailureText(error));
+    return nothingStopped("box_stop_failed", boxFailureText(error));
   }
 }
 
@@ -231,7 +244,7 @@ export function boxTools(runs: BoxRuns, cfg?: Config): ListedTool[] {
       name: "box_run",
       title: "Run a command in a Mergestorm box",
       description:
-        "Run a heavy command (tests, a build, a typecheck, a headless browser) on a cloud machine instead of the user's computer. Sends the git worktree at cwd as it is now, uncommitted changes included; ignored files and uncommitted secret files stay here. The box is kept warm for the next run of the same worktree. Returns a run_id at once: call box_wait for the exit code and output. If no box is available the command does not run.",
+        "Run a heavy command (tests, a build, a typecheck, a headless browser) on a cloud machine instead of the user's computer. Sends the git worktree at cwd as it is now, uncommitted changes included; ignored files and uncommitted secret files stay here. The box is kept warm for the next run of the same worktree. Returns a run_id at once: call box_wait for the exit code and output. If no box is available the command does not run. size nvidia is for frame rates and pictures of WebGL or WebGPU pages on a real graphics card: it runs Windows with Chrome, Firefox, Node and Git, the command runs in Git's bash, and packages with native parts are installed again there. There, measure-page <address or folder> opens a page in Chrome and prints frames per second, frame times, draw calls, the load of the card and the processor and what the main thread did, and writes measure/report.json and measure/page.png: fetch measure/** and look at the picture. measure-page --help lists its options, such as --ready <JavaScript> for a page with a menu and --before <JavaScript> to set a quality level first. A browser you start yourself needs a window and no --use-gl or --use-angle flags; trust a number only when the WebGL renderer names NVIDIA.",
       inputSchema: boxRunSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       run: (args: BoxRunInput, signal) => boxRun(runs, args, cfg, signal),
