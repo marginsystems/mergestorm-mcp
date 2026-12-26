@@ -94,6 +94,38 @@ test("box_run returns at once with the call that waits for the result", async (t
   assert.equal((await boxWait(runs, next)).data.status, "finished");
 });
 
+test("box_run keeps a full queue on the same cancellable run handle", async (t) => {
+  const home = process.env.MERGESTORM_HOME;
+  process.env.MERGESTORM_HOME = path.join(folder, "home");
+  t.after(() => {
+    if (home === undefined) delete process.env.MERGESTORM_HOME;
+    else process.env.MERGESTORM_HOME = home;
+  });
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "core.hooksPath=/dev/null", ...args], { cwd: folder });
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "first");
+  const cut = new AbortController();
+  const api = { request: async () => { throw new BoxApiError("full", { status: 429, code: "box_queue_full", retryAfterSeconds: 10 }); } } as unknown as BoxApi;
+  const runs = new BoxRuns({
+    runOnBox: (options, deps) => runOnBox(options, {
+      ...deps,
+      createApi: () => api,
+      say: line => {
+        deps.say(line);
+        if (line.includes("waiting for space")) cut.abort();
+      },
+    }),
+  });
+  t.after(() => runs.close());
+  const { data } = await boxRun(runs, { cwd: folder, command: "true", wait_s: 10 }, cfg, cut.signal);
+  assert.equal(data.status, "starting");
+  assert.deepEqual(data.next_args, { run_id: data.run_id, wait_s: 45 });
+  assert.deepEqual(data.notes, ["waiting for space in the machine queue"]);
+  const stopped = await boxStop(runs, { run_id: String(data.run_id) }, cfg);
+  assert.equal(stopped.data.status, "did_not_run");
+  assert.equal(stopped.data.box_id, null);
+});
+
 test("a long log gives its end, says what is left out and can be read from any offset", async (t) => {
   const text = Array.from({ length: 20_000 }, (_, i) => `test ${i} ok\n`).join("");
   const runs = runsWith(t, async (deps) => {
