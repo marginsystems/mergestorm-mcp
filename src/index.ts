@@ -10,6 +10,7 @@ import {
 } from "./server.js";
 import { endBoxRunsWithTheClient } from "./stdio-lifetime.js";
 import { BoxRuns } from "./tools/box-runs.js";
+import { BrowserSessions } from "./tools/browser-tools.js";
 
 export function resolveStdioToolGroups(
   argv: readonly string[] = process.argv.slice(2),
@@ -77,8 +78,13 @@ if (isDirectEntrypoint()) {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
   configureStdioClientHeader(`mergestorm-mcp/${MCP_SERVER_VERSION}`);
   const boxRuns = new BoxRuns();
-  const server = createMergestormMcpServer({ includeTools: resolveStdioToolGroups(), boxRuns });
+  const browsers = new BrowserSessions();
+  const server = createMergestormMcpServer({ includeTools: resolveStdioToolGroups(), boxRuns, browsers });
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  endBoxRunsWithTheClient(boxRuns);
+  endBoxRunsWithTheClient({
+    async close() {
+      await Promise.allSettled([boxRuns.close(), browsers.close()]);
+    },
+  });
 }

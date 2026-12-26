@@ -46,3 +46,24 @@ test("enqueue outside a chat registers nothing", async () => {
   assert.equal(calls.length, 1);
   assert.equal(payload.data.background_task, undefined);
 });
+
+test("enqueue says that the queue is paused, and nothing about it when it is not or the API does not say", async () => {
+  const enqueue = async (answer: Record<string, unknown>) => {
+    stubFetch({
+      [`/api/v1/stacks/${STACK}/enqueue`]: { entry: { id: "e1", owner: "acme", repo: "app" }, duplicate: false, ...answer },
+      "/api/v1/stacks/chat-waits": { task: { id: "t1", title: "Land the stack on acme/app" } },
+    });
+    return stackEnqueue(STACK, cfg, CHAT);
+  };
+  const sent = `Sent stack ${STACK} to the Mergestorm merge queue`;
+  const tracked = chatTaskNote({ id: "t1", title: "Land the stack on acme/app" });
+  const pause = { pausedAt: "2026-12-26T14:05:00+00:00", resumesAt: "2026-12-26T16:05:00+00:00", reason: "release day", pausedBy: "ada" };
+  const paused = await enqueue({ pause });
+  assert.deepEqual(paused.summary.split("\n").slice(-3), [
+    sent, "Merge queue paused by ada since 2026-12-26 14:05 UTC, until 2026-12-26 16:05 UTC: release day", tracked,
+  ]);
+  assert.deepEqual((paused.data.result as { pause: unknown }).pause, pause);
+  for (const answer of [{}, { pause: null }]) {
+    assert.deepEqual((await enqueue(answer)).summary.split("\n").slice(-2), [sent, tracked]);
+  }
+});

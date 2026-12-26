@@ -22,12 +22,13 @@ const ENTRY = {
   merge_queue_lands_alone_paths: null,
   merge_queue_overdrive: null,
   merge_queue_stewardess: null,
+  merge_queue_merge_commits: null,
   issue_review_enabled: null,
   issue_auto_review_enabled: null,
 };
 
 const MQ_INHERIT =
-  "auto_land_ignored_bots inherit · merge_queue_batch inherit · merge_queue_overdrive inherit · merge_queue_stewardess inherit · issue_review inherit · issue_auto_review inherit · merge_queue_batch_size inherit · merge_queue_lands_alone_paths inherit";
+  "auto_land_ignored_bots inherit · merge_queue_batch inherit · merge_queue_overdrive inherit · merge_queue_stewardess inherit · merge_queue_merge_commits inherit · issue_review inherit · issue_auto_review inherit · merge_queue_batch_size inherit · merge_queue_lands_alone_paths inherit";
 
 const originalFetch = globalThis.fetch;
 
@@ -68,7 +69,7 @@ test("repo_settings_set PATCHes the merge queue overrides and prints their value
   ]);
   assert.equal(
     result.summary,
-    "acme/app: auto_patch off · auto_review inherit · auto_land on · auto_land_ignored_bots inherit · merge_queue_batch on · merge_queue_overdrive inherit · merge_queue_stewardess inherit · issue_review inherit · issue_auto_review inherit · merge_queue_batch_size 6 · merge_queue_lands_alone_paths db/migrate/**,**/*.sql",
+    "acme/app: auto_patch off · auto_review inherit · auto_land on · auto_land_ignored_bots inherit · merge_queue_batch on · merge_queue_overdrive inherit · merge_queue_stewardess inherit · merge_queue_merge_commits inherit · issue_review inherit · issue_auto_review inherit · merge_queue_batch_size 6 · merge_queue_lands_alone_paths db/migrate/**,**/*.sql",
   );
   assert.throws(() => repoSettingsPatchFromArgs({ merge_queue_batch_size: 2.5 }), /merge_queue_batch_size takes a whole number or null/);
   assert.throws(() => repoSettingsPatchFromArgs({ merge_queue_lands_alone_paths: "db" }), /merge_queue_lands_alone_paths takes a list of path patterns or null/);
@@ -77,7 +78,7 @@ test("repo_settings_set PATCHes the merge queue overrides and prints their value
 
 test("repo_settings_set refuses a missing repository, no switches and a value that is not true, false or null", async () => {
   await assert.rejects(() => repoSettingsSet({ auto_patch: false }, cfg), /repo takes <owner>\/<repo>/);
-  assert.throws(() => repoSettingsPatchFromArgs({}), /At least one of auto_patch, auto_review, auto_land, auto_land_ignored_bots, merge_queue_batch, merge_queue_batch_size, merge_queue_lands_alone_paths, merge_queue_overdrive, merge_queue_stewardess, issue_review, issue_auto_review is required/);
+  assert.throws(() => repoSettingsPatchFromArgs({}), /At least one of auto_patch, auto_review, auto_land, auto_land_ignored_bots, merge_queue_batch, merge_queue_batch_size, merge_queue_lands_alone_paths, merge_queue_overdrive, merge_queue_stewardess, merge_queue_merge_commits, issue_review, issue_auto_review is required/);
   assert.throws(() => repoSettingsPatchFromArgs({ auto_patch: "off" }), /auto_patch takes true, false, or null/);
 });
 
@@ -129,6 +130,19 @@ test("repo_settings_set sets or clears a repository's merge queue stewardess", a
   assert.deepEqual(repoSettingsPatchFromArgs({ merge_queue_stewardess: null }), { merge_queue_stewardess: null });
   assert.throws(() => repoSettingsPatchFromArgs({ merge_queue_stewardess: "on" }), /merge_queue_stewardess takes true, false, or null/);
   assert.deepEqual(seen, [{ merge_queue_stewardess: true }]);
+});
+
+test("repo_settings_set sets or clears landing with merge commits for a repository", async () => {
+  const seen: unknown[] = [];
+  globalThis.fetch = async (_input, init) => {
+    seen.push(JSON.parse(String(init?.body)));
+    return Response.json({ ...ENTRY, merge_queue_merge_commits: true });
+  };
+  const result = await repoSettingsSet({ repo: "acme/app", merge_queue_merge_commits: true }, cfg);
+  assert.match(result.summary, / · merge_queue_merge_commits on · /);
+  assert.deepEqual(repoSettingsPatchFromArgs({ merge_queue_merge_commits: null }), { merge_queue_merge_commits: null });
+  assert.throws(() => repoSettingsPatchFromArgs({ merge_queue_merge_commits: "on" }), /merge_queue_merge_commits takes true, false, or null/);
+  assert.deepEqual(seen, [{ merge_queue_merge_commits: true }]);
 });
 
 test("repo_settings_set sets or clears a repository's merge queue overdrive", async () => {

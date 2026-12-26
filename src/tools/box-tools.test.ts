@@ -262,7 +262,7 @@ test("box_stop takes exactly one target, and finds a box by its worktree", async
   assert.deepEqual([outside.isError, outside.data.stopped], [true, []]);
 });
 
-test("box_stop by folder asks for every box of the worktree and names the ones that stay", async (t) => {
+test("box_stop by folder leaves dedicated browsers alone and reports ordinary boxes that failed to stop", async (t) => {
   const home = process.env.MERGESTORM_HOME;
   process.env.MERGESTORM_HOME = path.join(folder, "home");
   t.after(() => {
@@ -271,7 +271,12 @@ test("box_stop by folder asks for every box of the worktree and names the ones t
   });
   execFileSync("git", ["init", "-q"], { cwd: folder });
   const keys = [await boxKey(folder, "linux"), await boxKey(folder, "nvidia")];
-  const boxes = [box({ id: "one", workspace_key: keys[0] }), box({ id: "other" }), box({ id: "two", workspace_key: keys[1], machine: "nvidia" })];
+  const boxes = [
+    box({ id: "one", workspace_key: keys[0] }),
+    box({ id: "other" }),
+    box({ id: "browser", label: "browser · shop", workspace_key: "private-browser-key" }),
+    box({ id: "two", workspace_key: keys[1], machine: "nvidia" }),
+  ];
   const runs = runsWith(t, async () => 0);
   const { stopped, create } = apiWith(boxes);
   const both = await boxStop(runs, { cwd: folder }, cfg, create);

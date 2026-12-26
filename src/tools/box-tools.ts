@@ -37,7 +37,7 @@ export const boxWaitSchema = {
 export const boxStopSchema = {
   run_id: z.string().min(1).optional().describe("Stop this run; the box stays."),
   box_id: z.string().min(1).optional().describe("Stop this box and every run in it."),
-  cwd: absoluteFolder.optional().describe("Stop every box of the worktree at this absolute path."),
+  cwd: absoluteFolder.optional().describe("Stop the worktree's regular Linux and NVIDIA boxes. Dedicated browsers use browser_close."),
 };
 
 type InputOf<Shape extends z.ZodRawShape> = z.infer<z.ZodObject<Shape>>;
@@ -267,7 +267,7 @@ export function boxTools(runs: BoxRuns, cfg?: Config): ListedTool[] {
       name: "box_stop",
       title: "Stop a box run or a box",
       description:
-        "Stop one run by run_id (a second call requests an immediate kill), one box by box_id, or every Linux and NVIDIA box of the worktree by cwd. Other sessions may use a box. Stop only runs you started unless the user asks. An unused box ends by itself.",
+        "Stop one run by run_id (a second call requests an immediate kill), one box by box_id, or the regular Linux and NVIDIA boxes of the worktree by cwd. Use browser_close for dedicated browsers. Other sessions may use a box. Stop only runs you started unless the user asks. An unused box ends by itself.",
       inputSchema: boxStopSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: (args: BoxStopInput, signal) => boxStop(runs, args, cfg, createBoxApi, signal),

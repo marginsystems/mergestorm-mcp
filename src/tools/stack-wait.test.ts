@@ -149,11 +149,13 @@ test("stack_wait rejects invalid timeout and missing id before polling", async (
 });
 
 test("stack_wait only reads stack and queue snapshots", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
   const requests: string[] = [];
   const queueUrls: URL[] = [];
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     assert.equal(init?.method ?? "GET", "GET");
     const url = new URL(String(input));
+    t.mock.timers.tick(Number(url.searchParams.get("wait")) * 1000);
     const route = url.pathname;
     if (route.endsWith("/queue")) queueUrls.push(url);
     requests.push(route);
@@ -164,7 +166,7 @@ test("stack_wait only reads stack and queue snapshots", async (t) => {
   const result = await stackWait({ stack_id: "stack-1", timeout_s: 1, enrolled_head_sha: "old-head", after_finished_at: "original" }, {
     apiKey: "test", apiBase: "https://api.example.test",
   });
-  assert.deepEqual(requests.slice(0, 4), [
+  assert.deepEqual(requests, [
     "/api/v1/stacks/enrich", "/api/v1/stacks/queue", "/api/v1/stacks/queue", "/api/v1/stacks/enrich",
   ]);
   assert.equal(queueUrls[1]?.searchParams.get("wait"), "1");

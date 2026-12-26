@@ -93,7 +93,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 34);
+      assert.equal(listed.tools.length, 38);
       for (const tool of listed.tools) assert.equal(tool.annotations?.title, tool.title, tool.name);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};
@@ -101,7 +101,7 @@ describe("stdio", { concurrency: false }, () => {
       }));
       for (const name of [
         "whoami", "credits", "review_list", "review_wait", "review_wait_pr", "stack_list",
-        "stack_status", "stack_wait", "queue_status", "settings_get", "stack_publish_status", "repo_settings_get", "cyclone_job", "issue_review_wait", "box_wait", "box_list",
+        "stack_status", "stack_wait", "queue_status", "settings_get", "stack_publish_status", "repo_settings_get", "cyclone_job", "issue_review_wait", "box_wait", "box_list", "browser_snapshot",
       ]) {
         assert.deepEqual(annotations[name], { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, name);
       }
@@ -109,12 +109,12 @@ describe("stdio", { concurrency: false }, () => {
         readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true,
       });
       assert.deepEqual(annotations.stack_adopt, { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
-      for (const name of ["cyclone_start", "stack_restack", "box_run", "box_stop"]) {
+      for (const name of ["cyclone_start", "stack_restack", "box_run", "box_stop", "browser_open", "browser_act"]) {
         assert.deepEqual(annotations[name], { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, name);
       }
       assert.deepEqual(annotations.review_start_pr, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
       assert.deepEqual(annotations.surge_setup, { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
-      for (const name of ["stack_set", "stack_recover", "queue_cancel", "review_dismiss", "stack_publish", "review_stop_pr", "stack_enqueue"]) {
+      for (const name of ["stack_set", "stack_recover", "queue_cancel", "review_dismiss", "stack_publish", "review_stop_pr", "stack_enqueue", "browser_close"]) {
         assert.deepEqual(annotations[name], { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }, name);
       }
       assert.deepEqual(annotations.settings_set, {
@@ -198,7 +198,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_ALL_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 43);
+      assert.equal(listed.tools.length, 47);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};
         return [tool.name, hints];
@@ -237,7 +237,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 34);
+      assert.equal(listed.tools.length, 38);
     } finally {
       await chatEnvClient.close();
     }

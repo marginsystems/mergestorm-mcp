@@ -13,6 +13,7 @@ import {
 import { registerMcpResources } from "./resources.js";
 import { BoxRuns } from "./tools/box-runs.js";
 import { boxTools } from "./tools/box-tools.js";
+import { BROWSER_TOOL_NAMES, BrowserSessions, browserTools } from "./tools/browser-tools.js";
 import { breezeChatId } from "./tools/chat-task.js";
 import { credits } from "./tools/credits.js";
 import { CYCLONE_JOB_WAIT_DEFAULT_S, CYCLONE_JOB_WAIT_MAX_S, CYCLONE_TASKS, cycloneJob, cycloneStart } from "./tools/cyclone-job.js";
@@ -54,7 +55,7 @@ import { whoami } from "./tools/whoami.js";
 export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.58";
+export const MCP_SERVER_VERSION = "0.2.60";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -109,6 +110,7 @@ export const MCP_CORE_TOOL_NAMES = [
   "box_wait",
   "box_list",
   "box_stop",
+  ...BROWSER_TOOL_NAMES,
 ] as const;
 
 export const MCP_ALL_TOOL_NAMES = [
@@ -119,7 +121,7 @@ export const MCP_ALL_TOOL_NAMES = [
 
 export const MCP_TOOL_NAMES = MCP_CORE_TOOL_NAMES;
 
-export const MCP_WORKSPACE_TOOL_NAMES = ["review_submit", "review_wait", "stack_publish", "stack_publish_status", "box_run", "box_wait", "box_list", "box_stop"] as const;
+export const MCP_WORKSPACE_TOOL_NAMES = ["review_submit", "review_wait", "stack_publish", "stack_publish_status", "box_run", "box_wait", "box_list", "box_stop", ...BROWSER_TOOL_NAMES] as const;
 
 export const MCP_HOSTED_TOOL_NAMES = MCP_CORE_TOOL_NAMES.filter(
   (name) => !(MCP_WORKSPACE_TOOL_NAMES as readonly string[]).includes(name),
@@ -203,6 +205,7 @@ export type MergestormMcpServerOptions = {
   chatId?: string | null;
   includeTools?: ReadonlySet<McpToolGroup> | readonly McpToolGroup[] | "all";
   boxRuns?: BoxRuns;
+  browsers?: BrowserSessions;
 };
 
 const HOSTED_WAIT_MAX_S = 45;
@@ -886,6 +889,11 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
   );
 
   const listedTools: ListedTool[] = hosted ? [] : boxTools(options.boxRuns ?? new BoxRuns(), config);
+  if (!hosted) {
+    const browsers = options.browsers ?? new BrowserSessions(config);
+    listedTools.push(...browserTools(browsers));
+    server.server.onclose = () => void browsers.close();
+  }
   if (enabledGroups.has("memory")) {
     const memory = createMemoryToolHandlers(config, chatId);
     listedTools.push(
@@ -974,7 +982,9 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       async (...args: unknown[]) => {
         try {
           const { signal } = args.at(-1) as { signal?: AbortSignal };
-          return ok(await tool.run(tool.inputSchema ? args[0] : {}, signal));
+          const payload = await tool.run(tool.inputSchema ? args[0] : {}, signal);
+          const result = ok(payload);
+          return payload.image ? { ...result, content: [...result.content, payload.image] } : result;
         } catch (err) {
           return fail(err);
         }

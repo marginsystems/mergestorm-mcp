@@ -22,6 +22,7 @@ const ARG_BY_KEY = {
   merge_queue_lands_alone_paths: "merge_queue_lands_alone_paths",
   merge_queue_overdrive: "merge_queue_overdrive",
   merge_queue_stewardess: "merge_queue_stewardess",
+  merge_queue_merge_commits: "merge_queue_merge_commits",
   issue_review_enabled: "issue_review",
   issue_auto_review_enabled: "issue_auto_review",
 } as const;
@@ -39,6 +40,7 @@ export const repoSettingsSetSchema = {
   merge_queue_lands_alone_paths: z.array(z.string()).nullable().optional(),
   merge_queue_overdrive: z.boolean().nullable().optional(),
   merge_queue_stewardess: z.boolean().nullable().optional(),
+  merge_queue_merge_commits: z.boolean().nullable().optional(),
   issue_review: z.boolean().nullable().optional(),
   issue_auto_review: z.boolean().nullable().optional(),
 };

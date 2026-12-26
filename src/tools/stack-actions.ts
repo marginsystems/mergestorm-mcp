@@ -1,4 +1,12 @@
-import { enqueueStack, loadConfig, restackStack, stackWatchObligation, type Config } from "mergestorm/client";
+import {
+  enqueueStack,
+  loadConfig,
+  mergeQueuePauseNote,
+  pauseOverQueuedStack,
+  restackStack,
+  stackWatchObligation,
+  type Config,
+} from "mergestorm/client";
 import { chatTaskNote, trackInChat } from "./chat-task.js";
 import { withWatchText } from "./stack-wait.js";
 import type { ToolPayload } from "./types.js";
@@ -17,9 +25,10 @@ export async function stackEnqueue(stackId: string, cfg?: Config, chatId?: strin
   const result = await enqueueStack(stackId, resolved);
   const watch = stackWatchObligation({ stackId, terminal: null, unread: true, freshCursor: true });
   const task = chatId ? await trackInChat(resolved, chatId, { kind: "stack", stackId }) : null;
-  const summary = withWatchText(watch, `Sent stack ${stackId} to the Mergestorm merge queue`);
+  const pause = pauseOverQueuedStack(result);
+  const lines = [`Sent stack ${stackId} to the Mergestorm merge queue`, pause && mergeQueuePauseNote(pause), task && chatTaskNote(task)];
   return {
-    summary: task ? `${summary} ${chatTaskNote(task)}` : summary,
+    summary: withWatchText(watch, lines.filter(Boolean).join("\n")),
     data: { stack_id: stackId, result, watch, ...(task ? { background_task: task } : {}) },
   };
 }
