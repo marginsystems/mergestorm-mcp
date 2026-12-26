@@ -41,6 +41,7 @@ describe("handlers", { concurrency: false }, () => {
     vortex_governance_specialist_enabled: false,
     vortex_swarm_mode: "off",
     auto_land_default: false,
+    auto_land_ignored_bots: false,
     auto_land_settle_seconds: 60,
     merge_queue_batch_enabled: false,
     merge_queue_batch_size: 4,
@@ -83,6 +84,10 @@ describe("handlers", { concurrency: false }, () => {
       {
         input: { auto_land_default: true },
         body: { auto_land_default: true },
+      },
+      {
+        input: { auto_land_ignored_bots: true },
+        body: { auto_land_ignored_bots: true },
       },
       {
         input: { vortex_swarm_mode: "on" },

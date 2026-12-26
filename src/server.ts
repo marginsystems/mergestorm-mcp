@@ -29,7 +29,7 @@ import {
 } from "./tools/memory.js";
 import { queueCancel, queueCancelSchema } from "./tools/queue-cancel.js";
 import { queueStatus } from "./tools/queue-status.js";
-import { repoSettingsGet, repoSettingsSet } from "./tools/repo-settings.js";
+import { repoSettingsGet, repoSettingsSet, repoSettingsSetSchema } from "./tools/repo-settings.js";
 import { reviewDismiss } from "./tools/review-dismiss.js";
 import { reviewList } from "./tools/review-list.js";
 import { reviewStartPr, reviewStopPr } from "./tools/review-start.js";
@@ -53,10 +53,8 @@ import { whoami } from "./tools/whoami.js";
 
 export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 
-const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
-
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.57";
+export const MCP_SERVER_VERSION = "0.2.58";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -286,7 +284,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     "review_list",
     {
       title: "List reviews",
-      description: "List recent Mergestorm review jobs.",
+      description: "List recent Mergestorm review jobs: reviews started from the CLI, the API or review_submit. The reviews of a GitHub pull request are not here; read them with review_wait_pr.",
       inputSchema: {
         limit: z.number().int().min(1).max(50).optional(),
       },
@@ -807,19 +805,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       title: "Update repository settings",
       description:
         "Set per-repository automation, merge queue, or issue review overrides for one connected owner/repo (null clears to inherit account default). Never changes account settings.",
-      inputSchema: {
-        repo: z.string().min(3),
-        auto_patch: z.boolean().nullable().optional(),
-        auto_review: z.boolean().nullable().optional(),
-        auto_land: z.boolean().nullable().optional(),
-        merge_queue_batch: z.boolean().nullable().optional(),
-        merge_queue_batch_size: z.number().int().min(BATCH_SIZE_ROW.min).max(BATCH_SIZE_ROW.max).nullable().optional(),
-        merge_queue_lands_alone_paths: z.array(z.string()).nullable().optional(),
-        merge_queue_overdrive: z.boolean().nullable().optional(),
-        merge_queue_stewardess: z.boolean().nullable().optional(),
-        issue_review: z.boolean().nullable().optional(),
-        issue_auto_review: z.boolean().nullable().optional(),
-      },
+      inputSchema: repoSettingsSetSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     async (args) => {

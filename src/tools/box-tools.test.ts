@@ -129,14 +129,45 @@ test("a command that did not run, or whose end is unknown, is an error that says
   assert.match(lost.summary, /started in Mergestorm box box1, but its result is unknown: the box was lost/);
 });
 
+test("a run ending during a log read returns the final status and output together", async (t) => {
+  for (const offset of [undefined, 2]) {
+    let finish = () => {};
+    const runs = runsWith(t, async (deps) => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      await print(deps, "x".repeat(3_000));
+      inBox(deps, 7);
+      return 7;
+    });
+    const { data } = await boxRun(runs, { cwd: folder, command: "x" }, cfg);
+    const run = runs.get(String(data.run_id))!;
+    const read = offset === undefined ? "readEnd" : "readFrom";
+    t.mock.method(run.log, read, async () => {
+      finish();
+      await run.done;
+      return { text: "", total: 0, from: 0, to: 0 };
+    }, { times: 1 });
+    const result = await boxWait(runs, { run_id: run.id, wait_s: 0, offset });
+    assert.deepEqual([result.data.status, result.data.command_ran, result.data.exit_code, result.data.next_args], ["finished", true, 7, null]);
+    assert.equal(result.data.output, "x".repeat(3_000 - (offset ?? 0)));
+    assert.match(result.summary, /exited with 7/);
+  }
+});
+
 test("a time limit and files that did not come back are named", async (t) => {
   const late = await boxRun(runsWith(t, async (deps) => {
     inBox(deps, 124);
-    deps.progress.runningSeconds = 9.1;
+    deps.progress.timedOut = true;
     return 124;
   }), { cwd: folder, command: "x", timeout_s: 9, wait_s: 5 }, cfg);
   assert.equal(late.data.timed_out, true);
   assert.match(late.summary, /exited with 124\. It reached its time limit of 9s\./);
+  const own = await boxRun(runsWith(t, async (deps) => {
+    inBox(deps, 124);
+    deps.progress.runningSeconds = 9.1;
+    return 124;
+  }), { cwd: folder, command: "exit 124", timeout_s: 9, wait_s: 5 }, cfg);
+  assert.equal(own.data.timed_out, false);
+  assert.doesNotMatch(own.summary, /time limit/);
   const files = await boxRun(runsWith(t, async (deps) => {
     inBox(deps, 0);
     return 75;
@@ -159,7 +190,7 @@ test("a folder outside the sandbox, a file and a relative path start nothing", a
   assert.equal(started, 0);
 });
 
-test("a folder whose repository reaches outside the sandbox starts nothing", async (t) => {
+test("a folder whose repository reaches outside the sandbox starts and stops nothing", async (t) => {
   let started = 0;
   const runs = runsWith(t, async () => (started += 1));
   execFileSync("git", ["init", "-q"], { cwd: folder });
@@ -170,6 +201,13 @@ test("a folder whose repository reaches outside the sandbox starts nothing", asy
   assert.equal(result.isError, true);
   assert.match(result.summary, /^The command did not run.*outside the configured sandbox root/);
   assert.equal(started, 0);
+  let contacted = false;
+  const stop = await boxStop(runs, { cwd: app }, cfg, () => {
+    contacted = true;
+    return apiWith([]).create();
+  });
+  assert.match(stop.summary, /outside the configured sandbox root/);
+  assert.deepEqual([stop.isError, stop.data.stopped, contacted], [true, [], false]);
 });
 
 test("box_stop stops one run and reports how it ended", async (t) => {
@@ -187,6 +225,20 @@ test("box_stop stops one run and reports how it ended", async (t) => {
   for (const missing of [await boxStop(runs, { run_id: "run-x" }, cfg), await boxWait(runs, { run_id: "run-x" })]) {
     assert.equal((missing.data.error as { code: string }).code, "run_not_found");
   }
+});
+
+test("a stop with no final status never claims the command was killed", async (t) => {
+  const runs = runsWith(t, async (deps) => {
+    inBox(deps, null);
+    await new Promise<void>((resolve) => deps.signals.on("SIGTERM", () => resolve()));
+    return 130;
+  });
+  const { data } = await boxRun(runs, { cwd: folder, command: "x" }, cfg);
+  const stopped = await boxStop(runs, { run_id: String(data.run_id) }, cfg);
+  assert.equal(stopped.data.status, "unknown");
+  assert.equal(stopped.isError, true);
+  assert.match(stopped.summary, /asked to stop.*unknown/);
+  assert.doesNotMatch(stopped.summary, /was killed/);
 });
 
 test("box_stop takes exactly one target, and finds a box by its worktree", async (t) => {
@@ -248,4 +300,8 @@ test("box_list shows the account's boxes and this server's runs", async (t) => {
 test("only waiting and listing are marked read-only", () => {
   const tools = boxTools(new BoxRuns());
   assert.deepEqual(tools.map((tool) => [tool.name, tool.annotations.readOnlyHint]), [["box_run", false], ["box_wait", true], ["box_list", true], ["box_stop", false]]);
+  for (const tool of tools.filter((t) => t.name === "box_run" || t.name === "box_stop")) {
+    assert.equal(tool.annotations.destructiveHint, true);
+    assert.equal(tool.annotations.idempotentHint, false);
+  }
 });

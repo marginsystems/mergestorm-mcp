@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { CommandError } from "mergestorm/client";
 
 export function mcpSandboxRoot(): string {
@@ -14,7 +14,7 @@ export async function assertInsideSandbox(cwd: string, sandboxRoot = mcpSandboxR
       realpath(resolve(cwd)),
     ]);
     const relToSandbox = relative(sandboxReal, cwdReal);
-    if (relToSandbox === ".." || relToSandbox.startsWith(`..${sep}`)) {
+    if (isAbsolute(relToSandbox) || relToSandbox === ".." || relToSandbox.startsWith(`..${sep}`)) {
       throw new CommandError("cwd must be inside the configured sandbox root", 2, "usage");
     }
     return cwdReal;

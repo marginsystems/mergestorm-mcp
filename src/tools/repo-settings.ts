@@ -1,4 +1,6 @@
+import { z } from "zod";
 import {
+  BEARER_SETTINGS,
   CommandError,
   REPO_SETTINGS_KEYS,
   listRepoSettings,
@@ -14,6 +16,7 @@ const ARG_BY_KEY = {
   auto_patch_enabled: "auto_patch",
   auto_review_enabled: "auto_review",
   auto_land_default: "auto_land",
+  auto_land_ignored_bots: "auto_land_ignored_bots",
   merge_queue_batch_enabled: "merge_queue_batch",
   merge_queue_batch_size: "merge_queue_batch_size",
   merge_queue_lands_alone_paths: "merge_queue_lands_alone_paths",
@@ -22,6 +25,23 @@ const ARG_BY_KEY = {
   issue_review_enabled: "issue_review",
   issue_auto_review_enabled: "issue_auto_review",
 } as const;
+
+const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
+
+export const repoSettingsSetSchema = {
+  repo: z.string().min(3),
+  auto_patch: z.boolean().nullable().optional(),
+  auto_review: z.boolean().nullable().optional(),
+  auto_land: z.boolean().nullable().optional(),
+  auto_land_ignored_bots: z.boolean().nullable().optional(),
+  merge_queue_batch: z.boolean().nullable().optional(),
+  merge_queue_batch_size: z.number().int().min(BATCH_SIZE_ROW.min).max(BATCH_SIZE_ROW.max).nullable().optional(),
+  merge_queue_lands_alone_paths: z.array(z.string()).nullable().optional(),
+  merge_queue_overdrive: z.boolean().nullable().optional(),
+  merge_queue_stewardess: z.boolean().nullable().optional(),
+  issue_review: z.boolean().nullable().optional(),
+  issue_auto_review: z.boolean().nullable().optional(),
+};
 
 function parseRepo(raw: unknown): { owner: string; repo: string } {
   const match = typeof raw === "string" ? /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(raw.trim()) : null;

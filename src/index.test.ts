@@ -109,13 +109,12 @@ describe("stdio", { concurrency: false }, () => {
         readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true,
       });
       assert.deepEqual(annotations.stack_adopt, { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
-      for (const name of ["cyclone_start", "stack_restack"]) {
+      for (const name of ["cyclone_start", "stack_restack", "box_run", "box_stop"]) {
         assert.deepEqual(annotations[name], { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, name);
       }
       assert.deepEqual(annotations.review_start_pr, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
       assert.deepEqual(annotations.surge_setup, { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
-      assert.deepEqual(annotations.box_run, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
-      for (const name of ["box_stop", "stack_set", "stack_recover", "queue_cancel", "review_dismiss", "stack_publish", "review_stop_pr", "stack_enqueue"]) {
+      for (const name of ["stack_set", "stack_recover", "queue_cancel", "review_dismiss", "stack_publish", "review_stop_pr", "stack_enqueue"]) {
         assert.deepEqual(annotations[name], { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }, name);
       }
       assert.deepEqual(annotations.settings_set, {

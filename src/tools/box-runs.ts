@@ -60,7 +60,7 @@ export class BoxRuns {
   private readonly now: () => number;
   private readonly runOnBox: typeof runOnBox;
   private folder: Promise<string> | null = null;
-  private starting: Promise<unknown> = Promise.resolve();
+  private readonly starting = new Set<Promise<BoxRun>>();
   private closed = false;
 
   constructor(options: BoxRunsOptions = {}) {
@@ -79,8 +79,12 @@ export class BoxRuns {
   async start(cwd: string, options: RunOptions, config?: Config): Promise<BoxRun> {
     if (this.closed) throw new Error(CLOSING);
     const started = this.open(cwd, options, config);
-    this.starting = Promise.allSettled([this.starting, started]);
-    return started;
+    this.starting.add(started);
+    try {
+      return await started;
+    } finally {
+      this.starting.delete(started);
+    }
   }
 
   async wait(run: BoxRun, seconds: number, signal?: AbortSignal): Promise<void> {
@@ -105,7 +109,7 @@ export class BoxRuns {
     await Promise.all(live.map((run) => run.done));
     await Promise.all(live.map((run) => run.log.close()));
     this.runs.clear();
-    await this.starting;
+    await Promise.allSettled(this.starting);
     const folder = await this.folder?.catch(() => null);
     this.folder = null;
     if (folder) await rm(folder, { recursive: true, force: true });

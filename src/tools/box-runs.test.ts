@@ -65,6 +65,18 @@ test("input the CLI refuses ends the run with its first line as the reason", asy
   assert.equal(run.progress.failure, "--env TOKEN: TOKEN is not set here");
 });
 
+test("closing during a pending config read stops the run without waiting for config", async (t) => {
+  const runs = new BoxRuns({
+    runOnBox: (options, deps) => runOnBox(options, { ...deps, loadConfig: () => new Promise(() => {}) }),
+  });
+  t.after(() => runs.close());
+  const run = await runs.start("/w", runOptions("npm test"));
+  await runs.close();
+  assert.equal(boxRunStatus(run), "did_not_run");
+  assert.equal(run.progress.failure, "stopped before the command ran");
+  assert.equal(existsSync(run.log.file), false);
+});
+
 test("closing asks every live run to stop and then to die, and removes the logs", async (t) => {
   const signals: string[] = [];
   const runs = runsWith(t, (deps) =>
@@ -97,6 +109,7 @@ test("old finished runs are forgotten with their logs, live ones are kept", asyn
   assert.equal(existsSync(first.log.file), false);
   assert.equal(runs.get(live.id), live);
   assert.equal(runs.list().length, 21);
+  assert.equal(runs["starting"].size, 0);
 });
 
 test("a run that is clearing old runs when the server closes never starts", async (t) => {
@@ -154,5 +167,6 @@ test("closing waits for a start in progress, refuses it and leaves no folder beh
   await runs.close();
   await refused;
   assert.deepEqual(runs.list(), []);
+  assert.equal(runs["starting"].size, 0);
   assert.deepEqual(await readdir(folder), []);
 });

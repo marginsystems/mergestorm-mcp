@@ -4,7 +4,7 @@ import { BOX_SIZES, boxFailureText, createBoxApi, loadConfig, runOptions, stopEa
 import { z } from "zod";
 import type { LogPart } from "./box-log.js";
 import { boxRunStatus, type BoxRun, type BoxRuns } from "./box-runs.js";
-import { assertInsideSandbox, assertRepositoryInsideSandbox } from "./sandbox.js";
+import { assertRepositoryInsideSandbox } from "./sandbox.js";
 import type { ListedTool, ToolPayload } from "./types.js";
 
 const WAIT_SLICE_S = 45;
@@ -12,7 +12,6 @@ const STOP_WAIT_S = 12;
 const OUTPUT_BYTES = 20_000;
 const PROGRESS_OUTPUT_BYTES = 2_000;
 const VCPUS_PER_SLOT = 2;
-const TIMEOUT_EXIT = 124;
 const COMMAND_PREVIEW_CHARS = 200;
 
 const absoluteFolder = z.string().refine((value) => path.isAbsolute(value), "cwd must be an absolute path");
@@ -24,7 +23,7 @@ export const boxRunSchema = {
   size: z.enum(["large", "full", "nvidia"]).optional().describe("large is 4 vCPU (default), full is 8 vCPU. A box that already runs keeps its size. nvidia is a second box of the worktree: Windows with an NVIDIA L4 and 4 vCPU, only to measure or look at graphics."),
   setup: z.union([z.string().trim().min(1), z.literal(false)]).optional().describe("Command that replaces the automatic dependency install; false skips it."),
   env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(50).optional().describe("Names of local environment variables whose values the command needs. Nothing else from the environment is sent."),
-  fetch: z.array(z.string().min(1)).max(20).optional().describe("Files to bring back when the command ends, as patterns relative to cwd, for example dist/**."),
+  fetch: z.array(z.string().min(1)).max(20).optional().describe("Files to bring back when the command ends, as patterns relative to cwd, for example dist/**. Matching files can replace local files."),
   timeout_s: z.number().int().min(1).optional().describe("Time limit of the command, default 3600."),
   wait_s: waitSeconds.describe("Wait this long for the result before returning, default 0."),
 };
@@ -54,10 +53,6 @@ function secondsOf(run: BoxRun): number {
   return Math.round(((run.endedAt ?? Date.now()) - run.startedAt) / 1000);
 }
 
-function killedByTimeLimit(run: BoxRun): boolean {
-  return run.progress.commandExit === TIMEOUT_EXIT && run.progress.runningSeconds >= run.options.timeoutSeconds;
-}
-
 function sentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
@@ -76,10 +71,10 @@ function whatHappened(run: BoxRun): string {
       return `The command did not run, in a box or on this computer: ${reason}`;
     case "unknown":
       return run.stops > 0
-        ? `The command was killed in ${box} before its exit code was read.`
+        ? `The command in ${box} was asked to stop, but its result is unknown.`
         : `The command started in ${box}, but its result is unknown: ${reason}`;
     case "finished": {
-      const limit = killedByTimeLimit(run) ? ` It reached its time limit of ${options.timeoutSeconds}s.` : "";
+      const limit = progress.timedOut ? ` It reached its time limit of ${options.timeoutSeconds}s.` : "";
       const stopped = run.stops > 0 ? " It was asked to stop." : "";
       const files = progress.commandExit === 0 && run.result!.exitCode !== 0 ? " Not every file to fetch came back, see notes." : "";
       return `The command ran in ${box} (${cwd}) and exited with ${progress.commandExit}.${limit}${stopped}${files}`;
@@ -94,10 +89,13 @@ function whatIsShown(run: BoxRun, part: LogPart): string {
 }
 
 async function runPayload(run: BoxRun, offset?: number): Promise<ToolPayload> {
+  const read = () => offset === undefined
+    ? run.log.readEnd(run.result ? OUTPUT_BYTES : PROGRESS_OUTPUT_BYTES)
+    : run.log.readFrom(offset, OUTPUT_BYTES);
+  const wasActive = !run.result;
+  let part = await read();
+  if (wasActive && run.result) part = await read();
   const status = boxRunStatus(run);
-  const part = offset === undefined
-    ? await run.log.readEnd(run.result ? OUTPUT_BYTES : PROGRESS_OUTPUT_BYTES)
-    : await run.log.readFrom(offset, OUTPUT_BYTES);
   const { progress } = run;
   return {
     summary: whatHappened(run) + whatIsShown(run, part),
@@ -106,7 +104,7 @@ async function runPayload(run: BoxRun, offset?: number): Promise<ToolPayload> {
       status,
       command_ran: status === "finished" || status === "running" ? true : status === "did_not_run" ? false : null,
       exit_code: progress.commandExit,
-      timed_out: killedByTimeLimit(run),
+      timed_out: progress.timedOut === true,
       box_id: progress.boxId,
       cwd: run.cwd,
       command: run.options.command.slice(0, COMMAND_PREVIEW_CHARS),
@@ -120,7 +118,7 @@ async function runPayload(run: BoxRun, offset?: number): Promise<ToolPayload> {
       notes: run.notes,
       next_args: run.result ? null : { run_id: run.id, wait_s: WAIT_SLICE_S },
     },
-    isError: run.stops === 0 && (status === "did_not_run" || status === "unknown"),
+    isError: status === "unknown" || (run.stops === 0 && status === "did_not_run"),
   };
 }
 
@@ -219,7 +217,7 @@ export async function boxStop(runs: BoxRuns, input: BoxStopInput, cfg?: Config, 
     return runPayload(run);
   }
   try {
-    const folder = cwd === undefined ? null : await assertInsideSandbox(cwd);
+    const folder = cwd === undefined ? null : await assertRepositoryInsideSandbox(cwd);
     const api = createApi(cfg ?? (await loadConfig()));
     const boxes: { id: string }[] = folder === null ? [{ id: box_id! }] : await worktreeBoxes(api, folder);
     if (boxes.length === 0) return { summary: "This worktree has no box.", data: { stopped: [] } };
@@ -246,7 +244,7 @@ export function boxTools(runs: BoxRuns, cfg?: Config): ListedTool[] {
       description:
         "Run a heavy command (tests, a build, a typecheck, a headless browser) on a cloud machine instead of the user's computer. Sends the git worktree at cwd as it is now, uncommitted changes included; ignored files and uncommitted secret files stay here. The box is kept warm for the next run of the same worktree. Returns a run_id at once: call box_wait for the exit code and output. If no box is available the command does not run. size nvidia is for frame rates and pictures of WebGL or WebGPU pages on a real graphics card: it runs Windows with Chrome, Firefox, Node and Git, the command runs in Git's bash, and packages with native parts are installed again there. There, measure-page <address or folder> opens a page in Chrome and prints frames per second, frame times, draw calls, the load of the card and the processor and what the main thread did, and writes measure/report.json and measure/page.png: fetch measure/** and look at the picture. measure-page --help lists its options, such as --ready <JavaScript> for a page with a menu and --before <JavaScript> to set a quality level first. A browser you start yourself needs a window and no --use-gl or --use-angle flags; trust a number only when the WebGL renderer names NVIDIA.",
       inputSchema: boxRunSchema,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: (args: BoxRunInput, signal) => boxRun(runs, args, cfg, signal),
     },
     {
@@ -269,9 +267,9 @@ export function boxTools(runs: BoxRuns, cfg?: Config): ListedTool[] {
       name: "box_stop",
       title: "Stop a box run or a box",
       description:
-        "Stop one run by run_id (a second call kills it at once), or a whole box by box_id or by the cwd of its worktree. Other sessions may use a box: stop only runs you started unless the user asks. An unused box ends by itself.",
+        "Stop one run by run_id (a second call requests an immediate kill), one box by box_id, or every Linux and NVIDIA box of the worktree by cwd. Other sessions may use a box. Stop only runs you started unless the user asks. An unused box ends by itself.",
       inputSchema: boxStopSchema,
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: (args: BoxStopInput, signal) => boxStop(runs, args, cfg, createBoxApi, signal),
     },
   ];

@@ -122,7 +122,11 @@ function hostedRepairNextAction(repair: StackRepairHint): string {
     case "queue_stalled":
       return "Inspect queue_status and report the stalled merge queue entry to the human, then call stack_wait with the returned cursor (queue_stalled_seen) so the same stall is not reported again for 45 minutes.";
     case "vortex_skipped":
-      return "Enable Vortex review on this repository or start a review with review_start_pr.";
+      if (repair.skipReason !== "ignored_author") return "Enable Vortex review on this repository or start a review with review_start_pr.";
+      if (repair.autoLandIgnoredBots === undefined) return "Start a review with review_start_pr.";
+      return repair.autoLandIgnoredBots
+        ? "Start a review with review_start_pr. auto_land_ignored_bots is on, but Auto land still asks for a review of this pull request: it may be stacked with others, its author may not be a bot account, or an earlier review may hold it back."
+        : "Start a review with review_start_pr. Or tell the human that a pull request by a bot on their ignore list can land without one when it is alone in its stack (auto_land_ignored_bots, in Settings → Merging): turning that on is their decision.";
     case "ci_pending":
     case "promote_failed":
     case "auto_land_waiting":

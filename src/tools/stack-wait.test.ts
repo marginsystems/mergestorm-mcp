@@ -426,6 +426,10 @@ test("hostedToolResult supplies actionable next_action across hosted attention r
     [{ kind: "restack_failed", prNumber: 12, headSha: "abc", branch: "feat", liveParent: "main", restackKind: "api_error", steps: "mg stack restack" }, /stack_restack/],
     [{ kind: "unit_abandoned", prNumber: 12, headSha: "abc", branch: "feat", steps: "Do not retarget" }, /Do not retarget PR bases/],
     [{ kind: "land_pr_closed", prNumber: 12, headSha: "abc", branch: "feat", detail: null, steps: "mg stack ensure-land-pr stack-1" }, /Ask the human.*Only on their yes.*ensure_land_pr.*reopen true/],
+    [{ kind: "vortex_skipped", prNumber: 12, headSha: "abc", branch: "feat", skipReason: "repo_disabled", steps: "mg settings" }, /^Enable Vortex review on this repository or start a review with review_start_pr\.$/],
+    [{ kind: "vortex_skipped", prNumber: 12, headSha: "abc", branch: "feat", skipReason: "ignored_author", steps: "mg settings" }, /^Start a review with review_start_pr\.$/],
+    [{ kind: "vortex_skipped", prNumber: 12, headSha: "abc", branch: "feat", skipReason: "ignored_author", autoLandIgnoredBots: false, steps: "mg settings" }, /^Start a review with review_start_pr\. Or tell the human that a pull request by a bot on their ignore list can land without one when it is alone in its stack \(auto_land_ignored_bots, in Settings → Merging\): turning that on is their decision\.$/],
+    [{ kind: "vortex_skipped", prNumber: 12, headSha: "abc", branch: "feat", skipReason: "ignored_author", autoLandIgnoredBots: true, steps: "mg settings" }, /^Start a review with review_start_pr\. auto_land_ignored_bots is on, but Auto land still asks for a review of this pull request: .*may hold it back\.$/],
   ];
   for (const [repair, expected] of cases) {
     const data = { stack: { id: "stack-1" }, repair, watch: openWatch };
