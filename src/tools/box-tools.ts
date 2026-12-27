@@ -20,7 +20,7 @@ const waitSeconds = z.number().int().min(0).max(WAIT_SLICE_S).optional();
 export const boxRunSchema = {
   cwd: absoluteFolder.describe("Absolute path of the folder to run in, inside the git worktree to send. Each worktree has its own box."),
   command: z.string().trim().min(1).max(20_000).describe("Shell command, run with bash in the same folder of the box."),
-  size: z.enum(["large", "full", "nvidia"]).optional().describe("large is 4 vCPU (default), full is 8 vCPU. A box that already runs keeps its size. nvidia is a second box of the worktree: Windows with an NVIDIA L4 and 4 vCPU, only to measure or look at graphics."),
+  size: z.enum(["large", "full", "nvidia"]).optional().describe("large is 4 vCPU (default), full is 8 vCPU. A box that already runs keeps its size. nvidia is a separate Windows box with an NVIDIA L4 and 4 vCPU. Batch performance measurements here on the exclusive GPU. Use browser_open for interactive previews."),
   setup: z.union([z.string().trim().min(1), z.literal(false)]).optional().describe("Command that replaces the automatic dependency install; false skips it."),
   env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(50).optional().describe("Names of local environment variables whose values the command needs. Nothing else from the environment is sent."),
   fetch: z.array(z.string().min(1)).max(20).optional().describe("Files to bring back when the command ends, as patterns relative to cwd, for example dist/**. Matching files can replace local files."),
@@ -36,8 +36,8 @@ export const boxWaitSchema = {
 
 export const boxStopSchema = {
   run_id: z.string().min(1).optional().describe("Stop this run; the box stays."),
-  box_id: z.string().min(1).optional().describe("Stop this box and every run in it."),
-  cwd: absoluteFolder.optional().describe("Stop the worktree's regular Linux and NVIDIA boxes. Dedicated browsers use browser_close."),
+  box_id: z.string().min(1).optional().describe("Stop this box and every run in it. Never target a shared NVIDIA preview host."),
+  cwd: absoluteFolder.optional().describe("Stop the worktree's regular Linux and NVIDIA boxes. Use browser_close for interactive browsers."),
 };
 
 type InputOf<Shape extends z.ZodRawShape> = z.infer<z.ZodObject<Shape>>;
@@ -267,7 +267,7 @@ export function boxTools(runs: BoxRuns, cfg?: Config): ListedTool[] {
       name: "box_stop",
       title: "Stop a box run or a box",
       description:
-        "Stop one run by run_id (a second call requests an immediate kill), one box by box_id, or the regular Linux and NVIDIA boxes of the worktree by cwd. Use browser_close for dedicated browsers. Other sessions may use a box. Stop only runs you started unless the user asks. An unused box ends by itself.",
+        "Stop one run by run_id (a second call requests an immediate kill), one box by box_id, or the regular Linux and NVIDIA boxes of the worktree by cwd. Use browser_close for interactive browsers. Never stop a shared NVIDIA preview host. Other sessions may use a box. Stop only runs you started unless the user asks. An unused box ends by itself.",
       inputSchema: boxStopSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: (args: BoxStopInput, signal) => boxStop(runs, args, cfg, createBoxApi, signal),

@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { describe,test,type TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { MCP_SERVER_ICONS } from "./brand-icons.js";
@@ -461,16 +462,15 @@ describe("boxes over stdio", { concurrency: false }, () => {
     const client = await connectStdioClient(boxServer.url, { extraEnv: { MERGESTORM_SANDBOX_ROOT: folder, MERGESTORM_HOME: path.join(folder, ".mergestorm") } });
     const call = async (name: string, args: Record<string, unknown>) =>
       structuredData(await client.callTool({ name, arguments: args }, undefined, { timeout: BOX_REQUEST_TIMEOUT_MS }));
-    const waitFor = async (run_id: unknown, reached: (seen: Record<string, unknown>) => boolean) => {
+    const ending = async (run_id: unknown) => {
       for (;;) {
         const seen = await call("box_wait", { run_id, wait_s: 1 });
-        if (reached(seen)) return seen;
+        if (!["starting", "running"].includes(String(seen.status))) return seen;
       }
     };
-    const ending = (run_id: unknown) => waitFor(run_id, (seen) => !["starting", "running"].includes(String(seen.status)));
     const running = async (command: string) => {
       const { run_id } = await call("box_run", { cwd: folder, command });
-      await waitFor(run_id, (seen) => String(seen.output).includes("ready"));
+      while (!String((await call("box_wait", { run_id, wait_s: 0 })).output).includes("ready")) await setTimeout(20);
       return run_id;
     };
     try {

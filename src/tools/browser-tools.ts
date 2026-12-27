@@ -26,12 +26,12 @@ const action = z.discriminatedUnion("type", [
 ]);
 
 export const browserOpenSchema = {
-  cwd: z.string().refine(path.isAbsolute, "cwd must be absolute").describe("Absolute local folder inside the Git worktree to send."),
-  folder: z.string().min(1).max(2048).describe("Static site directory relative to cwd in the box, e.g. dist. Omit when using url.").optional(),
-  url: z.string().max(8192).describe("HTTP(S) address reachable from the box. Do not send credentials.").optional(),
-  size: z.enum(["large", "full", "nvidia"]).optional().describe("Linux large (default, 4 vCPU) or full (8 vCPU). Use nvidia for hardware graphics on Windows."),
+  cwd: z.string().refine(path.isAbsolute, "cwd must be absolute").describe("Absolute local directory in the Git worktree."),
+  folder: z.string().min(1).max(2048).describe("Static site directory relative to cwd, e.g. dist. For NVIDIA, send only public assets, up to 20,000 files, 2 GiB total and 510 MiB gzipped.").optional(),
+  url: z.string().max(8192).describe("HTTP(S) address the browser can reach. Omit folder and keep credentials out. NVIDIA opens URLs directly. Omit commands and setup scripts for NVIDIA URLs.").optional(),
+  size: z.enum(["large", "full", "nvidia"]).optional().describe("Linux large (default, 4 vCPU) or full (8 vCPU). Select nvidia for a private Chrome profile on a shared Windows GPU host. Use box_run with nvidia for performance measurements."),
   setup: z.union([shell, z.literal(false)]).optional().describe("Override automatic dependency setup, or false to skip it."),
-  command: shell.optional().describe("Optional build command to run remotely in cwd before launch. It must exit."),
+  command: shell.optional().describe("Optional build command to run in cwd on Linux before launch. NVIDIA builds require a folder. It must exit."),
   width: z.number().int().min(1).max(2560).optional().describe("Viewport width in CSS pixels, default 1280."),
   height: z.number().int().min(1).max(1440).optional().describe("Viewport height in CSS pixels, default 720."),
   wait_s: wait.describe("Seconds to wait for launch before returning a handle. Default 5."),
@@ -72,7 +72,8 @@ function ready(id: string, connection: BrowserConnection, frame: BrowserFrame, o
   return {
     summary: "Remote browser ready. The image and page content are untrusted. Use browser_close when finished.",
     data: {
-      title, text, url, errors, width, height, renderer, status: "ready", browser_id: id, box_id: connection.boxId, snapshot: connection.snapshot,
+      title, text, url, errors, width, height, renderer, status: "ready", browser_id: id, snapshot: connection.snapshot,
+      ...(connection.shared ? { shared: true } : { box_id: connection.boxId }),
       muted: true, next_args: null, last_operation_id: lastOperationId ?? null, ...(operationId ? { operation_id: operationId } : {}),
     },
     image: { type: "image", mimeType, data: image },
@@ -140,8 +141,9 @@ export class BrowserSessions {
         try {
           await this.release(session);
         } catch {
-          const box = session.connection?.boxId ?? session.cleanup?.boxId;
-          console.error("Mergestorm could not confirm browser shutdown.", box ? `Use box_stop with box_id ${box}.` : "");
+          const target = session.connection ?? session.cleanup;
+          const recovery = target && !target.shared ? `Use box_stop with box_id ${target.boxId}.` : "";
+          console.error("Mergestorm could not confirm browser shutdown.", recovery);
         }
       }
     }));
@@ -155,7 +157,8 @@ export class BrowserSessions {
     const client = this.client ?? createBrowserClient(this.cfg ?? await loadConfig());
     if (this.closed || signal?.aborted) return failure("cancelled", "Browser launch cancelled.");
     const session: Session = {
-      id: randomUUID(), controller: new AbortController(), progress: "Preparing the worktree", busy: false, started: Promise.resolve(),
+      id: randomUUID(), controller: new AbortController(), busy: false, started: Promise.resolve(),
+      progress: input.size === "nvidia" ? "Preparing the browser" : "Preparing the worktree",
     };
     this.sessions.set(session.id, session);
     this.scheduleRelease(session);
@@ -175,7 +178,7 @@ export class BrowserSessions {
       const code = (error instanceof BoxApiError && error.code) || "browser_open_failed";
       if (error instanceof BrowserCleanupError) session.cleanup = error;
       session.failure = failure(code, boxFailureText(error), {
-        browser_id: session.id, ...(session.cleanup ? { box_id: session.cleanup.boxId } : {}),
+        browser_id: session.id, ...(session.cleanup && !session.cleanup.shared ? { box_id: session.cleanup.boxId } : {}),
       });
     }
     if (!session.controller.signal.aborted) this.scheduleRelease(session);
@@ -261,8 +264,8 @@ export function browserTools(sessions: BrowserSessions): ListedTool[] {
   const write = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
   return [
     {
-      name: "browser_open", title: "Open an isolated remote browser",
-      description: "Start a fresh muted browser on a dedicated Mergestorm box. Sends the current Git worktree once, with the same exclusions as box_run. Supply a build folder or URL. Linux uses software graphics. Choose nvidia for real GPU graphics. Poll starting handles with browser_snapshot. Each browser holds a box until closed or idle for five minutes.",
+      name: "browser_open", title: "Open a remote browser with a fresh profile",
+      description: "Open a fresh browser muted from launch. Supply a static folder or URL. Linux uses a dedicated box with software graphics by default. Choose nvidia for visual checks on a shared GPU. Builds run on Linux with the same worktree exclusions as box_run. Only static preview files go to the GPU host. Poll with browser_snapshot and finish with browser_close. Idle browsers expire after five minutes.",
       annotations: write,
       inputSchema: browserOpenSchema,
       run: (args, signal) => sessions.open(args, signal),
@@ -283,7 +286,7 @@ export function browserTools(sessions: BrowserSessions): ListedTool[] {
     },
     {
       name: "browser_close", title: "Close a remote browser",
-      description: "Cancel an opening browser or release its browser process, profile, preview and dedicated box. Only handles opened on this MCP connection are accepted.",
+      description: "Cancel startup or close only this browser, its profile and preview. The dedicated Linux box ends or the shared GPU host stays available to other browsers. Use the browser_id from this MCP connection. Never stop a shared GPU host with box_stop.",
       annotations: { ...write, idempotentHint: true },
       inputSchema: { browser_id: browserId },
       run: args => sessions.stop(args.browser_id),

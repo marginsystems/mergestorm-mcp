@@ -111,6 +111,41 @@ test("each opening has its own connection and only its owning server can address
   assert.deepEqual(stopped, [a.data.box_id, b.data.box_id]);
 });
 
+test("NVIDIA sessions on the same host expose separate handles and release only their own browser", async t => {
+  const stopped: string[] = [];
+  const open: BrowserClient["open"] = async ({ folder }) => {
+    assert.ok(folder);
+    const preview = { ...frame, renderer: "NVIDIA", title: folder };
+    return connection({
+      boxId: "shared-host", shared: true, frame: preview,
+      capture: async () => preview, close: async () => { stopped.push(folder); },
+    });
+  };
+  const a = withSessions(t, open);
+  const b = withSessions(t, open);
+  const first = await a.open({ cwd, size: "nvidia", folder: "build-a" });
+  const second = await b.open({ cwd, size: "nvidia", folder: "build-b" });
+  const firstId = String(first.data.browser_id);
+  const secondId = String(second.data.browser_id);
+  assert.notEqual(firstId, secondId);
+  assert.equal((await a.snapshot(secondId, 0)).isError, true);
+  await a.stop(secondId);
+  assert.deepEqual(stopped, []);
+  await a.stop(firstId);
+  assert.deepEqual(stopped, ["build-a"]);
+  const current = await b.snapshot(secondId, 0);
+  assert.equal(current.data.title, "build-b");
+  const acted = await b.capture(secondId, [{ type: "press", key: "w" }]);
+  for (const result of [first, second, current, acted]) {
+    assert.equal(result.data.status, "ready");
+    assert.equal(result.data.shared, true);
+    assert.equal("box_id" in result.data, false);
+    assert.doesNotMatch(JSON.stringify(result), /shared-host/);
+  }
+  await b.stop(secondId);
+  assert.deepEqual(stopped, ["build-a", "build-b"]);
+});
+
 test("polling a slow launch returns progress, then the first frame and a new snapshot", async t => {
   const opening = deferred<BrowserConnection>();
   const sessions = withSessions(t, async (_input, _signal, say) => {
@@ -197,6 +232,39 @@ test("closing a pending browser reports a failed cleanup with the recovery instr
   const closed = await sessions.stop(String(result.data.browser_id));
   assert.equal(closed.isError, true);
   assert.match(closed.summary, /box_stop with box_id box1/);
+});
+
+test("failed NVIDIA cleanup can be retried by browser handle without exposing a shared host", async t => {
+  let attempts = 0;
+  const sessions = withSessions(t, async () => {
+    throw new BrowserCleanupError("Launch failed", "shared-host", async () => {
+      if (++attempts === 1) throw new Error("Offline");
+    }, true);
+  });
+  const failed = await sessions.open({ cwd, size: "nvidia", url: frame.url });
+  const id = String(failed.data.browser_id);
+  for (const result of [failed, await sessions.snapshot(id, 0), await sessions.stop(id)]) {
+    assert.equal(result.isError, true);
+    assert.match(result.summary, /browser_close/);
+    assert.doesNotMatch(JSON.stringify(result), /box_stop|box_id|shared-host/);
+  }
+  assert.equal((await sessions.stop(id)).data.status, "closed");
+  assert.equal(attempts, 2);
+});
+
+test("disconnect never recommends stopping a shared host after both close attempts fail", async t => {
+  const messages: string[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => { messages.push(args.join(" ")); });
+  let attempts = 0;
+  const sessions = new BrowserSessions(cfg, { open: async () => connection({
+    boxId: "shared-host", shared: true, close: async () => { attempts++; throw new Error("Offline"); },
+  }) });
+  await sessions.open({ cwd, size: "nvidia", url: frame.url });
+  await sessions.close();
+  assert.equal(attempts, 2);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0]!, /could not confirm browser shutdown/);
+  assert.doesNotMatch(messages[0]!, /box_stop|shared-host/);
 });
 
 test("opening failures retain the machine refusal code and never launch a fallback", async t => {
