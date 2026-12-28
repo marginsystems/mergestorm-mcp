@@ -7,6 +7,7 @@ import {
   type BrowserAction, type BrowserClient, type BrowserConnection, type BrowserFrame, type BrowserOptions, type BrowserQueueStatus, type Config,
 } from "mergestorm/client";
 import { z } from "zod";
+import { CLOUD_USAGE } from "./cloud.js";
 import { assertRepositoryInsideSandbox } from "./sandbox.js";
 import type { ListedTool, ToolPayload } from "./types.js";
 
@@ -30,7 +31,7 @@ export const browserOpenSchema = {
   cwd: z.string().refine(path.isAbsolute, "cwd must be absolute").describe("Absolute local directory in the Git worktree."),
   folder: z.string().min(1).max(2048).describe("Static site directory relative to cwd, e.g. dist. For NVIDIA, send only public assets, up to 20,000 files, 2 GiB total and 510 MiB gzipped.").optional(),
   url: z.string().max(8192).describe("HTTP(S) address the browser can reach. Omit folder and keep credentials out. NVIDIA opens URLs directly. Omit commands and setup scripts for NVIDIA URLs.").optional(),
-  size: z.enum(["large", "full", "nvidia"]).optional().describe("Linux large (default, 4 vCPU) or full (8 vCPU). Select nvidia for a private Chrome profile on a shared Windows GPU host. Use box_run with nvidia for performance measurements."),
+  size: z.enum(["large", "full", "nvidia"]).optional().describe("Linux large (default, 4 vCPU) or full (8 vCPU). Restricted nvidia gives a private Chrome profile on a shared Windows GPU host. Use box_run with nvidia for performance measurements."),
   setup: z.union([shell, z.literal(false)]).optional().describe("Override automatic dependency setup, or false to skip it."),
   command: shell.optional().describe("Optional build command to run in cwd on Linux before launch. NVIDIA builds require a folder. It must exit."),
   width: z.number().int().min(1).max(2560).optional().describe("Viewport width in CSS pixels, default 1280."),
@@ -291,13 +292,18 @@ export function browserTools(sessions: BrowserSessions): ListedTool[] {
   return [
     {
       name: "browser_queue", title: "Check NVIDIA browser availability",
-      description: "Read the account's shared NVIDIA browser capacity, free slots, waiting count and reason without joining the queue or starting a machine. For your own position, call browser_snapshot with your pending browser_id.",
+      description: "Read shared NVIDIA browser capacity, free slots, waiting count and reason without joining the queue or starting a machine. Capacity does not establish eligibility for restricted NVIDIA access. For your position, call browser_snapshot with your pending browser_id.",
       annotations: read,
       run: (_args, signal) => sessions.queue(signal),
     },
     {
       name: "browser_open", title: "Open a remote browser with a fresh profile",
-      description: "Open a fresh browser muted from launch. Supply a static folder or URL. Linux uses a dedicated box with software graphics by default. Choose nvidia for visual checks on a shared GPU. Builds run on Linux with the same worktree exclusions as box_run. Only static preview files go to the GPU host. Queued NVIDIA requests include position and capacity when available. Poll with browser_snapshot and finish with browser_close. Idle browsers expire after five minutes.",
+      description: [
+        "Open a fresh browser muted from launch. Linux uses a dedicated machine with software graphics and uploads the Git worktree at cwd for both folders and URLs. Keep secrets out.",
+        CLOUD_USAGE,
+        "Time with a browser open counts, including time between actions. Poll with browser_snapshot and call browser_close promptly. Idle browsers expire after five minutes.",
+        "NVIDIA folder previews check access before building on Linux. Only the static files go to the GPU. Queued NVIDIA requests include position and capacity when available.",
+      ].join(" "),
       annotations: write,
       inputSchema: browserOpenSchema,
       run: (args, signal) => sessions.open(args, signal),

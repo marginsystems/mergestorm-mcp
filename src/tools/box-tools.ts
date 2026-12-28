@@ -4,6 +4,7 @@ import { BOX_SIZES, boxFailureText, createBoxApi, loadConfig, runOptions, stopEa
 import { z } from "zod";
 import type { LogPart } from "./box-log.js";
 import { boxRunStatus, type BoxRun, type BoxRuns } from "./box-runs.js";
+import { CLOUD_USAGE } from "./cloud.js";
 import { assertRepositoryInsideSandbox } from "./sandbox.js";
 import type { ListedTool, ToolPayload } from "./types.js";
 
@@ -20,7 +21,7 @@ const waitSeconds = z.number().int().min(0).max(WAIT_SLICE_S).optional();
 export const boxRunSchema = {
   cwd: absoluteFolder.describe("Absolute path of the folder to run in, inside the git worktree to send. Each worktree has its own box."),
   command: z.string().trim().min(1).max(20_000).describe("Shell command, run with bash in the same folder of the box."),
-  size: z.enum(["large", "full", "nvidia"]).optional().describe("large is 4 vCPU (default), full is 8 vCPU. A box that already runs keeps its size. nvidia is a separate Windows box with an NVIDIA L4 and 4 vCPU. Batch performance measurements here on the exclusive GPU. Use browser_open for interactive previews."),
+  size: z.enum(["large", "full", "nvidia"]).optional().describe("large is 4 vCPU (default), full is 8 vCPU. A box that already runs keeps its size. Restricted nvidia is a separate Windows box with an NVIDIA L4 and 4 vCPU. Batch performance measurements here on the exclusive GPU. Use browser_open for interactive previews."),
   setup: z.union([z.string().trim().min(1), z.literal(false)]).optional().describe("Command that replaces the automatic dependency install; false skips it."),
   env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(50).optional().describe("Names of local environment variables whose values the command needs. Nothing else from the environment is sent."),
   fetch: z.array(z.string().min(1)).max(20).optional().describe("Files to bring back when the command ends, as patterns relative to cwd, for example dist/**. Matching files can replace local files."),
@@ -242,7 +243,12 @@ export function boxTools(runs: BoxRuns, cfg?: Config): ListedTool[] {
       name: "box_run",
       title: "Run a command in a Mergestorm box",
       description:
-        "Run a heavy command (tests, a build, a typecheck, a headless browser) on a cloud machine instead of the user's computer. Sends the git worktree at cwd as it is now, uncommitted changes included; ignored files and uncommitted secret files stay here. The box is kept warm for the next run of the same worktree. Returns a run_id at once. It automatically waits up to 30 minutes for queue space and a machine. Keep calling box_wait with the same run_id for the exit code and output. Size nvidia is for frame rates and pictures of WebGL or WebGPU pages on a real graphics card: it runs Windows with Chrome, Firefox, Node and Git, the command runs in Git's bash, and packages with native parts are installed again there. There, measure-page <address or folder> opens a page in Chrome and prints frames per second, frame times, draw calls, the load of the card and the processor and what the main thread did, and writes measure/report.json and measure/page.png: fetch measure/** and look at the picture. measure-page --help lists its options, such as --ready <JavaScript> for a page with a menu and --before <JavaScript> to set a quality level first. A browser you start yourself needs a window and no --use-gl or --use-angle flags; trust a number only when the WebGL renderer names NVIDIA.",
+        "Run a command on Mergestorm Cloud. " + CLOUD_USAGE + " Background work counts. The box stays warm between runs on the same worktree. " +
+        "Sends the Git worktree at cwd including uncommitted changes. Git-ignored untracked files and new files with recognized secret names stay local. Check the worktree and HEAD for other secrets before uploading. " +
+        "Returns a run_id at once. Waits up to 30 minutes for a machine. Keep calling box_wait with this run_id for the exit code and output. " +
+        "For accounts with access, size nvidia runs on a real graphics card under Windows with Chrome, Firefox, Node, Git and Git Bash. Native packages are installed again. " +
+        "Run measure-page <address or folder> for frame times, draw calls, CPU and GPU load. Fetch measure/** for report.json and page.png. Use measure-page --help for options. " +
+        "Launch your own graphics checks in a window with no --use-gl or --use-angle flags. Trust results only when the WebGL renderer names NVIDIA.",
       inputSchema: boxRunSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: (args: BoxRunInput, signal) => boxRun(runs, args, cfg, signal),

@@ -95,6 +95,15 @@ describe("stdio", { concurrency: false }, () => {
         [...MCP_TOOL_NAMES].sort(),
       );
       assert.equal(listed.tools.length, 39);
+      for (const name of ["box_run", "browser_open"]) {
+        const description = listed.tools.find(tool => tool.name === name)?.description ?? "";
+        assert.match(description, /NVIDIA access is restricted/);
+        assert.match(description, /2 Surge minutes per billed minute \(20 held initially\)\. Full uses 4 \(40 held initially\)/);
+        assert.match(description, /Queue time is free/);
+      }
+      const browser = listed.tools.find(tool => tool.name === "browser_open")?.description ?? "";
+      assert.match(browser, /uploads the Git worktree at cwd for both folders and URLs/);
+      assert.match(browser, /Time with a browser open counts.*browser_close/);
       for (const tool of listed.tools) assert.equal(tool.annotations?.title, tool.title, tool.name);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};

@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-The current release is `mergestorm-mcp@0.2.64` and requires `mergestorm >= 0.3.100`.
+The current release is `mergestorm-mcp@0.2.65` and requires `mergestorm >= 0.3.101`.
 
 Mergestorm provides 39 core tools over stdio and 26 on the hosted endpoint. The default stdio tools are `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`, `browser_queue`, `browser_open`, `browser_act`, `browser_snapshot` and `browser_close`.
 
@@ -50,9 +50,24 @@ The agent tools start work on the user's own pull requests and repositories (`PO
 - `web_search` and `read_web_page` search the public web and read one page, through `/api/v1/web`, with a budget of 30 calls per key per hour.
 - `surge_setup({ owner, repo })` serves a private repository on Surge when it is not served yet and opens the pull request that moves its CI to Surge runners. Use it when you want an alternative to GitHub-hosted runners: https://mergestorm.ai/surge.
 
-The box tools (stdio only) run a heavy command (tests, a build, a typecheck, a headless browser) on a Mergestorm machine instead of the user's computer. They are not open to customer accounts yet: on other accounts the command does not run and the result says so. They use the same code as `mergestorm run` and `mergestorm box`:
+**Mergestorm Cloud on local stdio**
 
-- `box_run({ cwd, command, size?, setup?, env?, fetch?, timeout_s?, wait_s? })` sends the git worktree at the absolute path `cwd` as it is now and starts `command` in that worktree's box. `size` is `large` (4 vCPU, default), `full` (8 vCPU) or `nvidia`: a second box of the worktree on Windows with an NVIDIA L4, only to measure or look at graphics, where `measure-page <address or folder>` reports the frame rate of a page. It returns a `run_id` at once; `wait_s` (up to 45) waits for the result first. Ignored files and uncommitted secret files (`.env`, private keys) are never sent, and a local environment variable goes only when `env` names it. `fetch` brings files back when the command ends.
+[Mergestorm Cloud](https://mergestorm.ai/docs#mergestorm-cloud) is available with an active paid plan or paid-plan trial. Sign in with the account owner's key. A delegated team key or a minute pack alone does not unlock machines. NVIDIA access is restricted.
+
+Linux browsers and command machines share one limit per account.
+
+| Concurrent machines | Billing plan | API plan key |
+| --- | --- | --- |
+| 2 | Starter, Builder, Solo (legacy) | `starter`, `builder`, `solo` |
+| 4 | Team, Team (Legacy), Pro, Ultra | `scale`, `team`, `pro`, `maelstrom` |
+
+Linux uses the same Surge minutes as CI, included minutes first and purchased minutes second. The default machine (4 vCPUs) uses 2 Surge minutes per billed minute and initially holds 20. A full machine (8 vCPUs) uses 4 per billed minute and initially holds 40. The balance and spend cap need room for the hold. Unused minutes are released when the machine ends.
+
+Setup, builds, background work and time with a browser open count. Queue time is free. We round total usage up to whole minutes once per machine. For example, 3 minutes and 10 seconds on the default machine use 8 Surge minutes.
+
+Connect the [local server](#client-setup) for cloud commands and interactive browsers. These tools require a Git worktree with at least one commit. The hosted connection doesn't expose them.
+
+- `box_run({ cwd, command, size?, setup?, env?, fetch?, timeout_s?, wait_s? })` sends the git worktree at the absolute path `cwd` as it is now and starts `command` in that worktree's box. `size` is `large` (4 vCPU, default), `full` (8 vCPU) or the restricted `nvidia` option, which runs on Windows with an NVIDIA L4, only to measure or look at graphics, where `measure-page <address or folder>` reports the frame rate of a page. It returns a `run_id` at once; `wait_s` (up to 45) waits for the result first. The snapshot includes uncommitted edits. Git-ignored untracked files stay local. Tracked files can still upload even if an ignore rule matches them. Recognized secret files such as `.env` and private keys are sent only as they appear in `HEAD`. Keep secrets out of commits. Pass local environment variables explicitly with `env`. `fetch` brings files back when the command ends.
 - `box_wait({ run_id, wait_s?, offset? })` waits up to 45s for the run to end. `status` is `starting`, `running`, `finished`, `did_not_run` or `unknown`, with `command_ran`, `exit_code`, `box_id` and `cwd`. A command that fails is a normal result with its exit code. `timed_out` is true only when the box reports a timeout. A command can also exit with 124 on its own. `unknown` means the result could not be confirmed, even after a stop request. Call again with `next_args` until that is `null`.
 - `box_list()` lists the account's boxes, from every session, and the runs this server started.
 - `box_stop({ run_id | box_id | cwd })` requests a stop for one run (a second call requests an immediate kill), a regular box by ID, or the worktree's regular Linux and NVIDIA boxes by folder. Use `browser_close` for the browser you opened. Leave shared NVIDIA preview hosts running for other sessions.
@@ -65,13 +80,13 @@ A result holds the last 20,000 bytes of the output (2,000 while the command runs
 
 Each `browser_open` starts a fresh browser muted from launch. It keeps its own profile, page and input state between calls. Sessions can open different builds from the same worktree. Your local Chrome profile and tabs stay untouched.
 
-- **Linux** is the default. Each browser gets a dedicated box with software graphics for functional checks.
-- **NVIDIA** is for visual checks in Windows Chrome. Add `"size":"nvidia"` to use a shared GPU. Up to three browsers from the same account can use each of up to two preview hosts, subject to available capacity. The worker verifies the NVIDIA WebGL renderer. Ready responses include `shared: true` and omit the host's `box_id`.
+- **Linux** is the default. Each browser gets a dedicated box with software graphics for functional checks. A Linux preview uploads the worktree even for a URL. Use a minimal checkout for unrelated sites. Open-browser time counts between actions, so call `browser_close` promptly.
+- **NVIDIA** requires separate access for visual checks in Windows Chrome. Add `"size":"nvidia"` to use a shared GPU. Up to three browsers from the same account can use each of up to two preview hosts, subject to available capacity. The worker verifies the NVIDIA WebGL renderer. Ready responses include `shared: true` and omit the host's `box_id`.
 - **Performance measurements** need an exclusive GPU because other browsers affect timings. Batch your runs of `measure-page` in `box_run` with `"size":"nvidia"` and fetch the reports.
 
-Call `browser_queue({})` to check your account's NVIDIA previews without joining the queue or starting a machine. The result includes `waiting`, `connected_hosts`, `starting_hosts`, `capacity` on connected hosts, `available` from recent reports, `max_capacity` (six) and a `reason` such as `full` or `provider_capacity`. A null `available` means free slots are unknown. The read-only call always returns `position: null`.
+Call `browser_queue({})` to check your account's NVIDIA previews without joining the queue or starting a machine. The result includes `waiting`, `connected_hosts`, `starting_hosts`, `capacity` on connected hosts, `available` from recent reports, `max_capacity` (six) and a `reason` such as `full` or `provider_capacity`. A null `available` means free slots are unknown. The read-only call always returns `position: null`. Reported capacity does not confirm GPU eligibility.
 
-1. Call `browser_open` with an absolute Git worktree directory and either a static `folder` relative to it or an HTTP(S) `url` reachable from the browser. For example, `{"cwd":"/work/game","command":"npm run build","folder":"dist","size":"nvidia"}` builds on Linux and opens the result in Windows Chrome. A local ignored `dist` directory stays on your computer. The optional `command` must finish before launch. Use `setup` to replace the automatic dependency step or `false` to skip it.
+1. Call `browser_open` with an absolute Git worktree directory and either a static `folder` relative to it or an HTTP(S) `url` reachable from the browser. For example, `{"cwd":"/work/game","command":"npm run build","folder":"dist"}` builds and opens the result on Linux. Build remotely if `dist` contains Git-ignored untracked files. The optional `command` must finish before launch. Use `setup` to replace the automatic dependency step or `false` to skip it.
 2. While starting, pass the returned `next_args` to `browser_snapshot` on the same stdio connection. During an NVIDIA wait, both calls include a `queue` object with your current `position` and the same capacity details. Position 1 is next to try for a slot. Keep polling the same handle to avoid duplicate requests, or use `browser_close` to cancel. Read the screenshot, page text, errors and renderer before sending input.
 3. Call `browser_act` to run a timed sequence on the box. This example holds W for 750 ms, then releases it. Substitute the returned handle.
 
@@ -90,6 +105,8 @@ Call `browser_queue({})` to check your account's NVIDIA previews without joining
    You can also send `press` with `key`, `text` with `text`, `move` or `click` with viewport coordinates `x` and `y`, `mouseDown` or `mouseUp` with `button`, and `wheel` with `deltaX` and `deltaY`. Keep each sequence within 64 actions and 10 seconds of combined waits. Held inputs release when the sequence ends. Use a distinct optional `operation_id` for each sequence. If a reply is lost, inspect the current state with `browser_snapshot` before deciding what to do. Reusing an operation ID cannot repeat an input.
 4. Call `browser_snapshot({"browser_id":"<browser_id>"})` for a fresh image without sending input. Open a new browser to pick up later source edits.
 5. Call `browser_close({"browser_id":"<browser_id>"})` as soon as you finish, even on failure. It closes just your browser and releases its dedicated Linux box or its place on the shared GPU. Retry an unconfirmed close with the same handle. Idle browsers expire after five minutes. If the machine ends or the stdio process restarts, open a new session.
+
+Update to MCP 0.2.65 or later before requesting an NVIDIA folder preview. Older clients can use Linux build minutes before learning that GPU access was denied. The updated client checks access before requesting a builder. It stops if access cannot be verified. The server checks access and the daily allowance again when assigning the GPU.
 
 For an NVIDIA folder preview, a temporary Linux box receives the worktree and prepares the site. Only the static folder goes to the GPU. The client streams the gzipped archive through a private temporary file and removes it after opening. Choose a dedicated public output folder with up to 20,000 files, 2 GiB uncompressed and 510 MiB gzipped. Hidden files and directories, `node_modules` and recognized private keys are skipped. Links and names unsafe on Windows are rejected. An NVIDIA URL opens directly without a Linux box or a worktree upload. Build commands and setup scripts require a folder for NVIDIA previews.
 
