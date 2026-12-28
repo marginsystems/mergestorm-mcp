@@ -9,7 +9,7 @@ describe("review-wait-pr", { concurrency: false }, () => {
   const realFetch = globalThis.fetch;
   afterEach(() => { globalThis.fetch = realFetch; });
 
-  function stub() {
+  function stub(extra: Partial<PrVortexReview> = {}) {
     const posted: unknown[] = [];
     globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
       if (url.includes("/chat-waits")) {
@@ -19,7 +19,7 @@ describe("review-wait-pr", { concurrency: false }, () => {
       return new Response(JSON.stringify({
         schema: "mergestorm.pr_review/v1", id: "r1", owner: "acme", repo: "app", pr_number: 41, status: "in_progress", raw_status: "in_progress",
         phase: "fanout", verdict: null, head_sha: "c188141aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", pass: 3, review_count: 1, skip_reason: null,
-        reviewed_at: null, finding_count: null, findings: null, patch_policy: null,
+        reviewed_at: null, finding_count: null, findings: null, patch_policy: null, ...extra,
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }) as typeof fetch;
     return posted;
@@ -58,6 +58,13 @@ describe("review-wait-pr", { concurrency: false }, () => {
     await reviewWaitPr("acme", "app", 41, "c188141", 0, hosted, {});
     assert.deepEqual(reads, [CHAT, CHAT, CHAT, null]);
     assert.deepEqual(posted, []);
+  });
+
+  test("a wait that runs out names the commit the pull request moved on to", async () => {
+    stub({ newer_head_sha: "f581f86000" });
+    const result = await reviewWaitPr("acme", "app", 41, "c188141", 1, cfg, { pollIntervalMs: 50 });
+    assert.match(result.summary, /the pull request has moved on to f581f86, which this review does not cover: read that commit$/);
+    assert.equal((result.data as { newer_head_sha?: string }).newer_head_sha, "f581f86000");
   });
 
   test("review_wait_pr without a chat id registers nothing", async () => {
@@ -147,6 +154,18 @@ describe("review-pr", { concurrency: false }, () => {
         result.summary,
         "acme/widgets#12 · completed · sha abc123d · 0 findings",
       );
+    });
+
+    test("a finished review of an older commit names the commit the pull request moved on to, read at once or waited for", async () => {
+      for (const timeout of [0, 5]) {
+        mockPrFetch([{ status: 200, body: { ...review("completed"), newer_head_sha: "f581f86c3d4e" } }]);
+        const result = await reviewWaitPr("acme", "widgets", 12, "abc123def", timeout, cfg);
+        assert.equal(
+          result.summary,
+          "acme/widgets#12 · completed · sha abc123d · 0 findings · the pull request has moved on to f581f86, which this review does not cover: read that commit",
+        );
+        assert.equal(result.data.newer_head_sha, "f581f86c3d4e");
+      }
     });
 
     test("review_wait_pr with timeout_s 0 makes one request and does not poll", async () => {

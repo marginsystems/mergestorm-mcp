@@ -55,7 +55,7 @@ import { whoami } from "./tools/whoami.js";
 export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.62";
+export const MCP_SERVER_VERSION = "0.2.64";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];

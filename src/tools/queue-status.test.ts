@@ -110,6 +110,17 @@ describe("handlers", { concurrency: false }, () => {
     );
   });
 
+  test("queue_status says how long landing usually takes on live entries only", async () => {
+    const entry = { id: "queue-1", stackId: "stack-1", owner: "acme", repo: "widgets", state: "queued", position: 1 };
+    const landingTime = { medianSeconds: 180, p90Seconds: 720, landings: 20 };
+    mockFetch(200, { entries: [{ ...entry, landingTime }, { ...entry, state: "running", landingTime: null }, { ...entry, state: "bounced", landingTime }] });
+    const result = await queueStatus(undefined, cfg);
+    assert.equal(
+      result.summary,
+      "queued · acme/widgets · stack stack-1 · Half land within 3 min, 9 of 10 within 12 min\nrunning · acme/widgets · stack stack-1\nbounced · acme/widgets · stack stack-1",
+    );
+  });
+
   test("queue_status describes bounced entries with kind and head sha", async () => {
     mockFetch(200, {
       entries: [

@@ -85,6 +85,7 @@ export async function reviewWaitPr(
         head_sha: err.lastEnvelope?.head_sha ?? null,
         finding_count: findingCount,
         phase: err.lastEnvelope?.phase ?? null,
+        newer_head_sha: err.lastEnvelope?.newer_head_sha,
       });
       const task = opts.chatId
         ? await trackInChat(resolved, opts.chatId, { kind: "review", owner: target.owner, repo: target.repo, prNumber: target.prNumber })
@@ -100,6 +101,7 @@ export async function reviewWaitPr(
           pass: headShaMatches ? err.lastEnvelope?.pass ?? null : null,
           finding_count: findingCount,
           phase: err.lastEnvelope?.phase ?? null,
+          ...(err.lastEnvelope?.newer_head_sha ? { newer_head_sha: err.lastEnvelope.newer_head_sha } : {}),
           error: err.message,
           ...(task ? { background_task: task } : {}),
         },

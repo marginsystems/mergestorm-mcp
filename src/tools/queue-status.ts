@@ -4,6 +4,7 @@ import {
   isCommandErrorCode,
   loadConfig,
   queueEntryNote,
+  queueLandingTimeNote,
   rateLimitedMessage,
   REVIEW_EXIT,
   type Config,
@@ -23,6 +24,7 @@ function entrySummary(entry: MergeQueueEntryDto): string {
     reason,
     sha?.slice(0, 7),
     entry.alone?.text,
+    queueLandingTimeNote(entry),
   ].filter(Boolean).join(" · ");
 }
 

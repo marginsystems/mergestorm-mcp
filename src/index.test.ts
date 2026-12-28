@@ -94,7 +94,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 38);
+      assert.equal(listed.tools.length, 39);
       for (const tool of listed.tools) assert.equal(tool.annotations?.title, tool.title, tool.name);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};
@@ -102,7 +102,7 @@ describe("stdio", { concurrency: false }, () => {
       }));
       for (const name of [
         "whoami", "credits", "review_list", "review_wait", "review_wait_pr", "stack_list",
-        "stack_status", "stack_wait", "queue_status", "settings_get", "stack_publish_status", "repo_settings_get", "cyclone_job", "issue_review_wait", "box_wait", "box_list", "browser_snapshot",
+        "stack_status", "stack_wait", "queue_status", "settings_get", "stack_publish_status", "repo_settings_get", "cyclone_job", "issue_review_wait", "box_wait", "box_list", "browser_snapshot", "browser_queue",
       ]) {
         assert.deepEqual(annotations[name], { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, name);
       }
@@ -199,7 +199,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_ALL_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 47);
+      assert.equal(listed.tools.length, 48);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};
         return [tool.name, hints];
@@ -238,7 +238,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 38);
+      assert.equal(listed.tools.length, 39);
     } finally {
       await chatEnvClient.close();
     }

@@ -1,9 +1,13 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { BoxApiError, BrowserCleanupError, type BrowserClient, type BrowserConnection, type BrowserFrame, type BrowserOptions } from "mergestorm/client";
+import {
+  BoxApiError, BrowserCleanupError, describeBrowserQueue,
+  type BrowserClient, type BrowserConnection, type BrowserFrame, type BrowserOptions, type BrowserQueueStatus,
+} from "mergestorm/client";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, test, type TestContext } from "node:test";
@@ -146,6 +150,63 @@ test("NVIDIA sessions on the same host expose separate handles and release only 
   assert.deepEqual(stopped, ["build-a", "build-b"]);
 });
 
+test("the read-only queue reports API failures without trying to open a browser", async t => {
+  const requests: string[] = [];
+  const server = createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    res.writeHead(403, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "access_denied", message: "Access denied" }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const sessions = new BrowserSessions({ ...cfg, apiBase: `http://127.0.0.1:${address.port}` });
+  t.after(() => sessions.close());
+  const result = await sessions.queue();
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.data.error, { code: "access_denied", message: result.summary });
+  assert.deepEqual(requests, ["GET /api/v1/boxes/browser-queue"]);
+});
+
+test("NVIDIA launch progress wakes pending snapshots through reservation", { timeout: 2000 }, async t => {
+  const opening = deferred<BrowserConnection>();
+  const queue: BrowserQueueStatus = {
+    position: 2, waiting: 2, connected_hosts: 1, starting_hosts: 1, capacity: 3, available: 0, max_capacity: 6, reason: "turn",
+  };
+  let report!: Parameters<BrowserClient["open"]>[2];
+  const sessions = withSessions(t, async (_input, signal, say) => {
+    signal.addEventListener("abort", () => opening.resolve(connection({ shared: true })));
+    report = say;
+    say(describeBrowserQueue(queue), queue);
+    return opening.promise;
+  });
+  const pending = await sessions.open({ cwd, folder: "dist", size: "nvidia", wait_s: 30 });
+  const id = String(pending.data.browser_id);
+  assert.equal(pending.data.status, "starting");
+  assert.deepEqual(pending.data.queue, queue);
+  assert.match(pending.summary, /Position 2 of 2/);
+  assert.deepEqual(pending.data.next_args, { browser_id: id, wait_s: 30 });
+  const atHead: BrowserQueueStatus = { ...queue, position: 1, waiting: 1, reason: "provider_capacity" };
+  const advance = sessions.snapshot(id, 30);
+  report(describeBrowserQueue(queue), { ...queue });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  report(describeBrowserQueue(atHead), atHead);
+  const poll = await advance;
+  assert.deepEqual(poll.data.queue, atHead);
+  assert.equal(poll.data.progress, describeBrowserQueue(atHead));
+  assert.match(poll.summary, /Position 1 of 1/);
+  const reservation = sessions.snapshot(id, 30);
+  report("Opening the browser");
+  const reserved = await reservation;
+  assert.equal("queue" in reserved.data, false);
+  assert.equal(reserved.data.progress, "Opening the browser");
+  opening.resolve(connection({ shared: true }));
+  const ready = await sessions.snapshot(id, 5);
+  assert.equal(ready.data.status, "ready");
+  assert.equal("queue" in ready.data, false);
+});
+
 test("polling a slow launch returns progress, then the first frame and a new snapshot", async t => {
   const opening = deferred<BrowserConnection>();
   const sessions = withSessions(t, async (_input, _signal, say) => {
@@ -155,6 +216,7 @@ test("polling a slow launch returns progress, then the first frame and a new sna
   const result = await sessions.open({ cwd, folder: "dist", wait_s: 0 });
   const id = String(result.data.browser_id);
   assert.equal(result.data.progress, "waiting for capacity");
+  assert.equal("queue" in result.data, false);
   assert.deepEqual(result.data.next_args, { browser_id: id, wait_s: 30 });
   assert.equal((await sessions.capture(id, [{ type: "press", key: "W" }])).isError, true);
   const poll = sessions.snapshot(id, 5);

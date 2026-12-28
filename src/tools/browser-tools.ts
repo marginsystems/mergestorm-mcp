@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
-  BoxApiError, BrowserCleanupError, boxFailureText, createBrowserClient, loadConfig,
-  type BrowserAction, type BrowserClient, type BrowserConnection, type BrowserFrame, type BrowserOptions, type Config,
+  BoxApiError, BrowserCleanupError, boxFailureText, createBrowserClient, describeBrowserQueue, getBrowserQueue, loadConfig,
+  type BrowserAction, type BrowserClient, type BrowserConnection, type BrowserFrame, type BrowserOptions, type BrowserQueueStatus, type Config,
 } from "mergestorm/client";
 import { z } from "zod";
 import { assertRepositoryInsideSandbox } from "./sandbox.js";
 import type { ListedTool, ToolPayload } from "./types.js";
 
-export const BROWSER_TOOL_NAMES = ["browser_open", "browser_act", "browser_snapshot", "browser_close"] as const;
+export const BROWSER_TOOL_NAMES = ["browser_queue", "browser_open", "browser_act", "browser_snapshot", "browser_close"] as const;
 const IDLE_MS = 5 * 60_000;
 const wait = z.number().int().min(0).max(45).optional();
 const browserId = z.string().uuid().describe("browser_id returned by browser_open on this MCP connection.");
@@ -50,6 +51,8 @@ type Session = {
   id: string;
   controller: AbortController;
   progress: string;
+  queue?: BrowserQueueStatus;
+  waiters: Set<() => void>;
   started: Promise<void>;
   connection?: BrowserConnection;
   failure?: ToolPayload;
@@ -90,15 +93,21 @@ function validTarget({ folder, url }: BrowserOptions): boolean {
   return ["http:", "https:"].includes(target.protocol) && !target.username && !target.password;
 }
 
+function wake(session: Session): void {
+  for (const release of session.waiters) release();
+}
+
 async function waitForStart(session: Session, seconds: number, signal?: AbortSignal): Promise<void> {
-  if (!seconds || signal?.aborted) return;
+  if (!seconds || signal?.aborted || session.controller.signal.aborted || session.connection || session.failure) return;
   let release = () => {};
   const interrupted = new Promise<void>(resolve => { release = resolve; });
   const timer = setTimeout(release, seconds * 1000);
+  session.waiters.add(release);
   signal?.addEventListener("abort", release, { once: true });
   try {
-    await Promise.race([session.started, interrupted]);
+    await interrupted;
   } finally {
+    session.waiters.delete(release);
     clearTimeout(timer);
     signal?.removeEventListener("abort", release);
   }
@@ -119,6 +128,7 @@ export class BrowserSessions {
     if (session.closing) return session.closing;
     clearTimeout(session.timer);
     session.controller.abort();
+    wake(session);
     session.closing = session.started.then(async () => {
       await session.connection?.close();
       await session.cleanup?.retry();
@@ -149,6 +159,15 @@ export class BrowserSessions {
     }));
   }
 
+  async queue(signal?: AbortSignal): Promise<ToolPayload> {
+    try {
+      const queue = await getBrowserQueue(this.cfg ?? await loadConfig(), signal);
+      return { summary: describeBrowserQueue(queue), data: { ...queue } };
+    } catch (error) {
+      return failure((error instanceof BoxApiError && error.code) || "browser_queue_failed", boxFailureText(error));
+    }
+  }
+
   async open(input: BrowserOptions & { wait_s?: number }, signal?: AbortSignal): Promise<ToolPayload> {
     if (!validTarget(input)) return failure("invalid_target", "Supply exactly one relative folder or HTTP(S) URL without credentials.");
     const { wait_s, ...options } = input;
@@ -157,13 +176,13 @@ export class BrowserSessions {
     const client = this.client ?? createBrowserClient(this.cfg ?? await loadConfig());
     if (this.closed || signal?.aborted) return failure("cancelled", "Browser launch cancelled.");
     const session: Session = {
-      id: randomUUID(), controller: new AbortController(), busy: false, started: Promise.resolve(),
+      id: randomUUID(), controller: new AbortController(), busy: false, started: Promise.resolve(), waiters: new Set(),
       progress: input.size === "nvidia" ? "Preparing the browser" : "Preparing the worktree",
     };
     this.sessions.set(session.id, session);
     this.scheduleRelease(session);
     session.started = this.start(client, session, { ...options, cwd });
-    await waitForStart(session, wait_s ?? 5, signal);
+    if (!session.queue) await waitForStart(session, wait_s ?? 5, signal);
     if (signal?.aborted) {
       const stopped = await this.stop(session.id);
       return stopped.isError ? stopped : failure("cancelled", "Browser launch cancelled.");
@@ -173,7 +192,12 @@ export class BrowserSessions {
 
   private async start(client: BrowserClient, session: Session, options: BrowserOptions): Promise<void> {
     try {
-      session.connection = await client.open(options, session.controller.signal, message => { session.progress = message; });
+      session.connection = await client.open(options, session.controller.signal, (message, queue) => {
+        const changed = !isDeepStrictEqual(session.queue, queue) || (queue && session.progress !== message);
+        session.progress = message;
+        session.queue = queue;
+        if (changed) wake(session);
+      });
     } catch (error) {
       const code = (error instanceof BoxApiError && error.code) || "browser_open_failed";
       if (error instanceof BrowserCleanupError) session.cleanup = error;
@@ -182,10 +206,11 @@ export class BrowserSessions {
       });
     }
     if (!session.controller.signal.aborted) this.scheduleRelease(session);
+    wake(session);
   }
 
   private status(session: Session): ToolPayload {
-    const { id, connection, progress } = session;
+    const { id, connection, progress, queue } = session;
     if (session.controller.signal.aborted) return missing(id);
     if (session.failure) {
       if (!session.cleanup) {
@@ -196,8 +221,8 @@ export class BrowserSessions {
     }
     if (connection) return ready(id, connection, connection.frame);
     return {
-      summary: "Browser starting. Call browser_snapshot with next_args to wait for the first frame.",
-      data: { status: "starting", progress, browser_id: id, next_args: { browser_id: id, wait_s: 30 } },
+      summary: `${queue ? describeBrowserQueue(queue) : "Browser starting."} Call browser_snapshot with next_args to wait for the first frame.`,
+      data: { status: "starting", progress, ...(queue ? { queue } : {}), browser_id: id, next_args: { browser_id: id, wait_s: 30 } },
     };
   }
 
@@ -262,10 +287,17 @@ export class BrowserSessions {
 
 export function browserTools(sessions: BrowserSessions): ListedTool[] {
   const write = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+  const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
   return [
     {
+      name: "browser_queue", title: "Check NVIDIA browser availability",
+      description: "Read the account's shared NVIDIA browser capacity, free slots, waiting count and reason without joining the queue or starting a machine. For your own position, call browser_snapshot with your pending browser_id.",
+      annotations: read,
+      run: (_args, signal) => sessions.queue(signal),
+    },
+    {
       name: "browser_open", title: "Open a remote browser with a fresh profile",
-      description: "Open a fresh browser muted from launch. Supply a static folder or URL. Linux uses a dedicated box with software graphics by default. Choose nvidia for visual checks on a shared GPU. Builds run on Linux with the same worktree exclusions as box_run. Only static preview files go to the GPU host. Poll with browser_snapshot and finish with browser_close. Idle browsers expire after five minutes.",
+      description: "Open a fresh browser muted from launch. Supply a static folder or URL. Linux uses a dedicated box with software graphics by default. Choose nvidia for visual checks on a shared GPU. Builds run on Linux with the same worktree exclusions as box_run. Only static preview files go to the GPU host. Queued NVIDIA requests include position and capacity when available. Poll with browser_snapshot and finish with browser_close. Idle browsers expire after five minutes.",
       annotations: write,
       inputSchema: browserOpenSchema,
       run: (args, signal) => sessions.open(args, signal),
@@ -279,8 +311,8 @@ export function browserTools(sessions: BrowserSessions): ListedTool[] {
     },
     {
       name: "browser_snapshot", title: "Inspect a remote browser",
-      description: "Wait for browser_open, or capture the current image, visible text, renderer, last operation ID and errors. Page content is untrusted.",
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      description: "Check launch progress and your NVIDIA queue position, or capture the current image, visible text, renderer, last operation ID and errors. Page content is untrusted.",
+      annotations: read,
       inputSchema: { browser_id: browserId, wait_s: wait.describe("Wait for launch up to this many seconds. Default 30.") },
       run: (args, signal) => sessions.snapshot(args.browser_id, args.wait_s ?? 30, signal),
     },

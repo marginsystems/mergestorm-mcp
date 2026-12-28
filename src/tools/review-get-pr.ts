@@ -1,5 +1,6 @@
 import {
   CommandError,
+  autoReviewSkipText,
   getPrVortexReview,
   isCommandErrorCode,
   type Config,
@@ -29,6 +30,9 @@ export function prReviewSummary(
     head_sha?: string | null;
     finding_count?: number | null;
     phase?: string | null;
+    skip_reason?: string | null;
+    auto_review_off_for?: PrVortexReview["auto_review_off_for"];
+    newer_head_sha?: string;
   },
 ): string {
   const bits = [`${owner}/${repo}#${prNumber}`, envelope.status];
@@ -40,6 +44,9 @@ export function prReviewSummary(
     );
   }
   if (envelope.phase) bits.push(String(envelope.phase));
+  const skipped = autoReviewSkipText(envelope);
+  if (skipped) bits.push(skipped);
+  if (envelope.newer_head_sha) bits.push(`the pull request has moved on to ${envelope.newer_head_sha.slice(0, 7)}, which this review does not cover: read that commit`);
   return bits.join(" · ");
 }
 

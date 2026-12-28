@@ -3,9 +3,9 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-The current release is `mergestorm-mcp@0.2.62` and requires `mergestorm >= 0.3.98`.
+The current release is `mergestorm-mcp@0.2.64` and requires `mergestorm >= 0.3.100`.
 
-Mergestorm provides 38 core tools over stdio and 26 on the hosted endpoint. The default stdio tools are `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`, `browser_open`, `browser_act`, `browser_snapshot` and `browser_close`.
+Mergestorm provides 39 core tools over stdio and 26 on the hosted endpoint. The default stdio tools are `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`, `browser_queue`, `browser_open`, `browser_act`, `browser_snapshot` and `browser_close`.
 
 If Mergestorm is useful to you, please star [marginsystems/mergestorm-mcp](https://github.com/marginsystems/mergestorm-mcp) on GitHub: it helps other developers find it.
 
@@ -69,8 +69,10 @@ Each `browser_open` starts a fresh browser muted from launch. It keeps its own p
 - **NVIDIA** is for visual checks in Windows Chrome. Add `"size":"nvidia"` to use a shared GPU. Up to three browsers from the same account can use each of up to two preview hosts, subject to available capacity. The worker verifies the NVIDIA WebGL renderer. Ready responses include `shared: true` and omit the host's `box_id`.
 - **Performance measurements** need an exclusive GPU because other browsers affect timings. Batch your runs of `measure-page` in `box_run` with `"size":"nvidia"` and fetch the reports.
 
+Call `browser_queue({})` to check your account's NVIDIA previews without joining the queue or starting a machine. The result includes `waiting`, `connected_hosts`, `starting_hosts`, `capacity` on connected hosts, `available` from recent reports, `max_capacity` (six) and a `reason` such as `full` or `provider_capacity`. A null `available` means free slots are unknown. The read-only call always returns `position: null`.
+
 1. Call `browser_open` with an absolute Git worktree directory and either a static `folder` relative to it or an HTTP(S) `url` reachable from the browser. For example, `{"cwd":"/work/game","command":"npm run build","folder":"dist","size":"nvidia"}` builds on Linux and opens the result in Windows Chrome. A local ignored `dist` directory stays on your computer. The optional `command` must finish before launch. Use `setup` to replace the automatic dependency step or `false` to skip it.
-2. If the browser is starting, pass the returned `next_args` to `browser_snapshot` until ready. Keep the `browser_id` on the same stdio connection. Read the screenshot, page text, errors and renderer before sending input.
+2. While starting, pass the returned `next_args` to `browser_snapshot` on the same stdio connection. During an NVIDIA wait, both calls include a `queue` object with your current `position` and the same capacity details. Position 1 is next to try for a slot. Keep polling the same handle to avoid duplicate requests, or use `browser_close` to cancel. Read the screenshot, page text, errors and renderer before sending input.
 3. Call `browser_act` to run a timed sequence on the box. This example holds W for 750 ms, then releases it. Substitute the returned handle.
 
    ```json
