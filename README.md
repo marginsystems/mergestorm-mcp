@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-The current release is `mergestorm-mcp@0.2.66` and requires `mergestorm >= 0.3.102`.
+The current release is `mergestorm-mcp@0.2.67` and requires `mergestorm >= 0.3.103`.
 
 Mergestorm provides 39 core tools over stdio and 26 on the hosted endpoint. The default stdio tools are `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`, `browser_queue`, `browser_open`, `browser_act`, `browser_snapshot` and `browser_close`.
 
@@ -63,7 +63,7 @@ Linux browsers and command machines share one limit per account.
 
 Linux uses the same Surge minutes as CI, included minutes first and purchased minutes second. The default machine (4 vCPUs) uses 2 Surge minutes per billed minute and initially holds 20. A full machine (8 vCPUs) uses 4 per billed minute and initially holds 40. The balance and spend cap need room for the hold. Unused minutes are released when the machine ends.
 
-Setup, builds, background work and time with a browser open count. Queue time is free. We round total usage up to whole minutes once per machine. For example, 3 minutes and 10 seconds on the default machine use 8 Surge minutes.
+Setup, builds and time with a browser open count. A process a finished command leaves behind counts only for the processor time it uses. Queue time is free. We round total usage up to whole minutes once per machine. For example, 3 minutes and 10 seconds on the default machine use 8 Surge minutes.
 
 Connect the [local server](#client-setup) for cloud commands and interactive browsers. These tools require a Git worktree with at least one commit. The hosted connection doesn't expose them.
 

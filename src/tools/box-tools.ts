@@ -243,7 +243,7 @@ export function boxTools(runs: BoxRuns, cfg?: Config): ListedTool[] {
       name: "box_run",
       title: "Run a command in a Mergestorm box",
       description:
-        "Run a command on Mergestorm Cloud. " + CLOUD_USAGE + " Background work counts. The box stays warm between runs on the same worktree. " +
+        "Run a command on Mergestorm Cloud. " + CLOUD_USAGE + " A process left behind counts only for the processor time it uses. Put related commands in one run: a Linux box ends 2 minutes after its last use, an NVIDIA box after 6. Sessions in one worktree share the box: stop it with box_stop and this cwd when the work is done, unless another session still uses this worktree. " +
         "Sends the Git worktree at cwd including uncommitted changes. Git-ignored untracked files and new files with recognized secret names stay local. Check the worktree and HEAD for other secrets before uploading. " +
         "Returns a run_id at once. Waits up to 30 minutes for a machine. Keep calling box_wait with this run_id for the exit code and output. " +
         "For accounts with access, size nvidia runs on a real graphics card under Windows with Chrome, Firefox, Node, Git and Git Bash. Native packages are installed again. " +
@@ -273,7 +273,7 @@ export function boxTools(runs: BoxRuns, cfg?: Config): ListedTool[] {
       name: "box_stop",
       title: "Stop a box run or a box",
       description:
-        "Stop one run by run_id (a second call requests an immediate kill), one box by box_id, or the regular Linux and NVIDIA boxes of the worktree by cwd. Use browser_close for interactive browsers. Never stop a shared NVIDIA preview host. Other sessions may use a box. Stop only runs you started unless the user asks. An unused box ends by itself.",
+        "Stop one run by run_id (a second call requests an immediate kill), one box by box_id, or the regular Linux and NVIDIA boxes of the worktree by cwd. Use browser_close for interactive browsers. Never stop a shared NVIDIA preview host. Sessions in one worktree share its boxes. Stop them when your work is done, unless another session still uses that worktree. Never stop another session's run or another worktree's box unless the user asks.",
       inputSchema: boxStopSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: (args: BoxStopInput, signal) => boxStop(runs, args, cfg, createBoxApi, signal),
