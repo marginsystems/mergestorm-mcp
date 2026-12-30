@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-The current release is `mergestorm-mcp@0.2.67` and requires `mergestorm >= 0.3.103`.
+The current release is `mergestorm-mcp@0.2.68` and requires `mergestorm >= 0.3.104`.
 
 Mergestorm provides 39 core tools over stdio and 26 on the hosted endpoint. The default stdio tools are `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`, `browser_queue`, `browser_open`, `browser_act`, `browser_snapshot` and `browser_close`.
 
@@ -52,7 +52,7 @@ The agent tools start work on the user's own pull requests and repositories (`PO
 
 **Mergestorm Cloud on local stdio**
 
-[Mergestorm Cloud](https://mergestorm.ai/docs#mergestorm-cloud) is available with an active paid plan or paid-plan trial. Sign in with the account owner's key. A delegated team key or a minute pack alone does not unlock machines. NVIDIA access is restricted.
+[Mergestorm Cloud](https://mergestorm.ai/docs#mergestorm-cloud) is available with an active paid plan, a paid-plan trial or a [minute pack](https://mergestorm.ai/billing) from $5 with no subscription. Sign in with the account owner's key. A delegated team key does not unlock machines. NVIDIA access is restricted.
 
 Linux browsers and command machines share one limit per account.
 

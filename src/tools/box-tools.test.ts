@@ -146,12 +146,12 @@ test("a long log gives its end, says what is left out and can be read from any o
 
 test("a command that did not run, or whose end is unknown, is an error that says so", async (t) => {
   const refused = await boxRun(runsWith(t, async (deps) => {
-    deps.progress.failure = "Mergestorm Cloud requires an active paid plan or paid-plan trial and the account owner's key.";
+    deps.progress.failure = "Mergestorm Cloud requires an active paid plan, a paid-plan trial or a minute pack, and the account owner's key. Packs start at $5 with no subscription on https://mergestorm.ai/billing.";
     return 75;
   }), { cwd: folder, command: "x", wait_s: 5 }, cfg);
   assert.equal(refused.isError, true);
   assert.equal(refused.data.command_ran, false);
-  assert.equal(refused.summary, "The command did not run, in a box or on this computer: Mergestorm Cloud requires an active paid plan or paid-plan trial and the account owner's key.");
+  assert.equal(refused.summary, "The command did not run, in a box or on this computer: Mergestorm Cloud requires an active paid plan, a paid-plan trial or a minute pack, and the account owner's key. Packs start at $5 with no subscription on https://mergestorm.ai/billing.");
   const lost = await boxRun(runsWith(t, async (deps) => {
     inBox(deps, null);
     deps.progress.failure = "the box was lost while the command ran (idle)";
@@ -331,7 +331,7 @@ test("box_list shows the account's boxes and this server's runs", async (t) => {
   const [row] = listed.data.runs as Array<Record<string, unknown>>;
   assert.deepEqual([row!.status, row!.exit_code, row!.box_id, row!.command], ["finished", 2, "box1", "npm test"]);
   const refused = await boxList(runs, cfg, () => ({ list: async () => Promise.reject(new BoxApiError("no", { status: 403, code: "boxes_not_available" })) }) as unknown as BoxApi);
-  assert.deepEqual([refused.isError, refused.summary], [true, "Mergestorm Cloud requires an active paid plan or paid-plan trial and the account owner's key."]);
+  assert.deepEqual([refused.isError, refused.summary], [true, "Mergestorm Cloud requires an active paid plan, a paid-plan trial or a minute pack, and the account owner's key. Packs start at $5 with no subscription on https://mergestorm.ai/billing."]);
 });
 
 test("only waiting and listing are marked read-only", () => {
