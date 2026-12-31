@@ -58,7 +58,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 export { fail };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.71";
+export const MCP_SERVER_VERSION = "0.2.72";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];

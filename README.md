@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-The current release is `mergestorm-mcp@0.2.71` and requires `mergestorm >= 0.3.105`.
+The current release is `mergestorm-mcp@0.2.72` and requires `mergestorm >= 0.3.106`.
 
 For reliability and usage counts, the stdio server reports the tool name, client family, elapsed time, result category and a random invocation ID to the configured Mergestorm API under your account. These reports exclude tool arguments, outputs, file paths and error messages. Set `MERGESTORM_MCP_USAGE=0` in the server environment to disable these stdio reports.
 
@@ -145,7 +145,7 @@ Requires Node.js 22+ and a Mergestorm API key. Run `mg login` on the machine run
 ### Codex
 
 ```bash
-codex mcp add mergestorm -- npx -y mergestorm-mcp@0.2.71
+codex mcp add mergestorm -- npx -y mergestorm-mcp@0.2.72
 ```
 
 For explicit configuration in `~/.codex/config.toml` (replace the checkout path):
@@ -153,7 +153,7 @@ For explicit configuration in `~/.codex/config.toml` (replace the checkout path)
 ```toml
 [mcp_servers.mergestorm]
 command = "npx"
-args = ["-y", "mergestorm-mcp@0.2.71"]
+args = ["-y", "mergestorm-mcp@0.2.72"]
 startup_timeout_sec = 30
 tool_timeout_sec = 60
 
@@ -166,7 +166,7 @@ The server reads the login saved by `mg login`. If using an environment key inst
 ### Claude Code
 
 ```bash
-claude mcp add --transport stdio mergestorm -- npx -y mergestorm-mcp@0.2.71
+claude mcp add --transport stdio mergestorm -- npx -y mergestorm-mcp@0.2.72
 ```
 
 Launch with `MERGESTORM_SANDBOX_ROOT` set to the checkout when local file context is needed. [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp).
@@ -181,7 +181,7 @@ Add to project `.cursor/mcp.json`:
     "mergestorm": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "mergestorm-mcp@0.2.71"],
+      "args": ["-y", "mergestorm-mcp@0.2.72"],
       "env": {
         "MERGESTORM_SANDBOX_ROOT": "${workspaceFolder}"
       }
