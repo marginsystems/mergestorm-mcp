@@ -5,7 +5,10 @@
     },
     "mergestorm-stdio": {
       "command": "npx",
-      "args": ["-y", "mergestorm-mcp"]
+      "args": [
+        "-y",
+        "mergestorm-mcp@0.2.71"
+      ]
     }
   }
 }
