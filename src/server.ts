@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { CommandError, BEARER_SETTINGS, type Config } from "mergestorm/client";
+import { BEARER_SETTINGS, type Config } from "mergestorm/client";
 import { MCP_SERVER_ICONS, MCP_WEBSITE_URL } from "./brand-icons.js";
 import {
   MCP_HOSTED_SERVER_INSTRUCTIONS,
@@ -48,14 +48,17 @@ import { stackSet } from "./tools/stack-set.js";
 import { stackStatus } from "./tools/stack-status.js";
 import { hostedToolResult, stackWait, stackWaitSchema } from "./tools/stack-wait.js";
 import { surgeSetup } from "./tools/surge-setup.js";
-import type { ListedTool, ToolPayload } from "./tools/types.js";
+import type { ListedTool } from "./tools/types.js";
+import { fail, ok } from "./tool-result.js";
 import { createWebToolHandlers, readWebPageSchema, webSearchSchema } from "./tools/web.js";
 import { whoami } from "./tools/whoami.js";
+import { measureStdioTool } from "./usage.js";
 
 export { MCP_HOSTED_SERVER_INSTRUCTIONS };
+export { fail };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.68";
+export const MCP_SERVER_VERSION = "0.2.69";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
@@ -162,46 +165,10 @@ function resolveEnabledGroups(
   return new Set();
 }
 
-function ok(payload: ToolPayload) {
-  return {
-    ...(payload.isError ? { isError: true } : {}),
-    content: [
-      { type: "text" as const, text: payload.summary },
-      { type: "text" as const, text: JSON.stringify(payload.data) },
-    ],
-    structuredContent: payload.data,
-  };
-}
-
-export function fail(err: unknown) {
-  const message =
-    err instanceof CommandError
-      ? err.code
-        ? `Mergestorm request failed (${err.code}${err.reason ? `, reason ${err.reason}` : ""}): ${err.message}.`
-        : err.message
-      : err instanceof Error
-        ? err.message
-        : String(err);
-  return ok({
-    isError: true,
-    summary: message,
-    data: {
-      error: {
-        message: err instanceof Error ? err.message : String(err),
-        ...(err instanceof CommandError ? {
-          exit_code: err.exitCode,
-          ...(err.code !== undefined ? { code: err.code } : {}),
-          ...(err.reason !== undefined ? { reason: err.reason } : {}),
-          ...(err.retryAfterSeconds !== undefined ? { retry_after_seconds: err.retryAfterSeconds } : {}),
-        } : {}),
-      },
-    },
-  });
-}
-
 export type MergestormMcpServerOptions = {
   config?: Config;
   hosted?: boolean;
+  reportStdioUsage?: boolean;
   chatId?: string | null;
   includeTools?: ReadonlySet<McpToolGroup> | readonly McpToolGroup[] | "all";
   boxRuns?: BoxRuns;
@@ -248,7 +215,15 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       ? { ...toolConfig, annotations: { ...toolConfig.annotations, title: toolConfig.title } }
       : toolConfig;
     const listed = titled.inputSchema ? { ...titled, inputSchema: listedAsClosedObject(titled.inputSchema) } : titled;
-    registerTool(name, listed, hosted ? async (...args: any[]) => hostedToolResult((await cb(...args)) as ReturnType<typeof ok>) : cb);
+    if (hosted) {
+      registerTool(name, listed, async (...args: any[]) => hostedToolResult((await cb(...args)) as ReturnType<typeof ok>));
+    } else if (options.reportStdioUsage) {
+      registerTool(name, listed, (...args: any[]) => measureStdioTool(
+        name, server.server.getClientVersion()?.name, async () => (await cb(...args)) as ReturnType<typeof ok>, config,
+      ));
+    } else {
+      registerTool(name, listed, cb);
+    }
   };
 
   addTool(

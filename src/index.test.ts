@@ -51,6 +51,7 @@ async function connectStdioClient(
       ...getDefaultEnvironment(),
       MERGESTORM_API_KEY: "msk_test_stdio_smoke",
       MERGESTORM_API_URL: apiUrl,
+      MERGESTORM_MCP_USAGE: "0",
       ...(opts?.extraEnv ?? {}),
     },
   });
@@ -60,6 +61,52 @@ async function connectStdioClient(
 }
 
 describe("stdio", { concurrency: false }, () => {
+  test("one activity per tool result even for two HTTP reads, independent of reporting failures", { timeout: stdioTestTimeout(4) }, async (t) => {
+    const reports: Record<string, unknown>[] = [];
+    const reads: string[] = [];
+    let finish!: () => void;
+    const observed = new Promise<void>(resolve => { finish = resolve; });
+    const server = createServer(async (request, response) => {
+      if (request.url === "/api/analytics/mcp-usage") {
+        assert.equal(request.headers.authorization, "Bearer msk_test_stdio_smoke");
+        assert.equal(request.headers["x-mergestorm-chat-id"], undefined);
+        let body = "";
+        for await (const chunk of request) body += chunk;
+        reports.push(JSON.parse(body));
+        response.writeHead(503).end();
+        if (reports.length === 3) finish();
+        return;
+      }
+      reads.push(request.url!);
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify(request.url!.includes("/queue") ? { entries: [] } : { stacks: [{ id: "private-stack", layers: [] }] }));
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    const address = server.address() as AddressInfo;
+    const client = await connectStdioClient(`http://127.0.0.1:${address.port}`, { extraEnv: { MERGESTORM_MCP_USAGE: "1" } });
+    t.after(() => client.close());
+    await client.listTools();
+    for (let i = 0; i < 2; i += 1) {
+      const result = await client.callTool({ name: "stack_wait", arguments: { stack_id: "private-stack", timeout_s: 0 } });
+      assert.notEqual(result.isError, true);
+    }
+    const failed = await client.callTool({ name: "settings_set", arguments: {} });
+    assert.equal(failed.isError, true);
+    await observed;
+    assert.equal(reads.length, 4);
+    assert.equal(new Set(reports.map(report => report.invocationId)).size, 3);
+    assert.deepEqual(reports.map(report => [report.tool, report.outcome]).sort(), [
+      ["settings_set", "error"], ["stack_wait", "ok"], ["stack_wait", "ok"],
+    ]);
+    for (const report of reports) {
+      assert.deepEqual(Object.keys(report).sort(), ["client", "durationMs", "invocationId", "outcome", "tool"]);
+      assert.equal(report.client, "other");
+      assert.ok(Number.isInteger(report.durationMs));
+      assert.ok(!JSON.stringify(report).includes("private-stack"));
+    }
+  });
+
   test("stdio initialize lists tools with read-only and write annotations", { timeout: stdioTestTimeout(4) }, async (t) => {
     const requests: string[] = [];
     const server = createServer((request, response) => {

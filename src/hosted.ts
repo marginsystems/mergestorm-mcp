@@ -17,6 +17,7 @@ export {
 } from "./server.js";
 
 export const MCP_TOOLS_HEADER = "x-mergestorm-mcp-tools";
+export { mcpClientFamily, mcpOutcome, type McpOutcome } from "./usage.js";
 
 export type HostedMcpCaller = {
   apiKey: string;

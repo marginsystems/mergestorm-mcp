@@ -79,7 +79,10 @@ if (isDirectEntrypoint()) {
   configureStdioClientHeader(`mergestorm-mcp/${MCP_SERVER_VERSION}`);
   const boxRuns = new BoxRuns();
   const browsers = new BrowserSessions();
-  const server = createMergestormMcpServer({ includeTools: resolveStdioToolGroups(), boxRuns, browsers });
+  const server = createMergestormMcpServer({
+    includeTools: resolveStdioToolGroups(), boxRuns, browsers,
+    reportStdioUsage: !process.env.MERGESTORM_CHAT_ID && process.env.MERGESTORM_MCP_USAGE !== "0",
+  });
   const transport = new StdioServerTransport();
   await server.connect(transport);
   endBoxRunsWithTheClient({
