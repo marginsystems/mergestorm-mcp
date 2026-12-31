@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-The current release is `mergestorm-mcp@0.2.69` and requires `mergestorm >= 0.3.104`.
+The current release is `mergestorm-mcp@0.2.70` and requires `mergestorm >= 0.3.105`.
 
 For reliability and usage counts, the stdio server reports the tool name, client family, elapsed time, result category and a random invocation ID to the configured Mergestorm API under your account. These reports exclude tool arguments, outputs, file paths and error messages. Set `MERGESTORM_MCP_USAGE=0` in the server environment to disable these stdio reports.
 
