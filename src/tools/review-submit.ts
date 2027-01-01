@@ -171,7 +171,8 @@ export async function reviewSubmit(
     return payloadFromRow(submitted.row, {
       jobId,
       status: "quota_exceeded",
-      error: reviewRefusalMessage(submitted) ?? "Review limit reached for this period.",
+      error: reviewRefusalMessage(submitted) ?? 
+        "Review limit reached for this period. Add credits or upgrade at https://mergestorm.ai/billing",
     });
   }
   if (submitted.status === 429) {

@@ -8,7 +8,15 @@ export const webSearchSchema = {
   recency: z.enum(WEB_SEARCH_RECENCIES).optional(),
   page: z.number().int().min(1).max(WEB_SEARCH_PAGE_MAX).optional(),
 };
-export const readWebPageSchema = { url: z.string().trim().url().max(2000) };
+const PAGE_URL_CHARS = 250;
+export const readWebPageSchema = {
+  url: z
+    .string()
+    .trim()
+    .url()
+    .max(PAGE_URL_CHARS)
+    .refine((url) => !URL.canParse(url) || new URL(url).toString().length <= PAGE_URL_CHARS, `An address is at most ${PAGE_URL_CHARS} characters once its special letters are encoded.`),
+};
 
 export type WebApi = { searchWeb: typeof searchWeb; readWebPage: typeof readWebPage };
 

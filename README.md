@@ -3,7 +3,7 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-The current release is `mergestorm-mcp@0.2.72` and requires `mergestorm >= 0.3.106`.
+The current release is `mergestorm-mcp@0.2.73` and requires `mergestorm >= 0.3.107`.
 
 For reliability and usage counts, the stdio server reports the tool name, client family, elapsed time, result category and a random invocation ID to the configured Mergestorm API under your account. These reports exclude tool arguments, outputs, file paths and error messages. Set `MERGESTORM_MCP_USAGE=0` in the server environment to disable these stdio reports.
 
@@ -49,7 +49,7 @@ The agent tools start work on the user's own pull requests and repositories (`PO
 - `stack_recover({ stack_id, action, expected_head_sha?, reopen? })` performs bounded server-side stack recovery with `action` set to `resume_seam` (re-queue a stuck seam review), `ensure_land_pr` (open or find the land PR for a promoted unit; after a person closed it without merging, only with `reopen: true`), or `sync` (re-sync stack topology, CI, and display state from GitHub). It refuses moved heads (`head_changed`), active Vortex or Cyclone runs (`agents_busy`, except `sync`), missing trunks (`missing_trunk`), and closed or missing stacks (`stack_closed`, `stack_not_found`) without treating them as confirmed landings. Closing a stack is never part of automatic recovery.
 - `queue_cancel({ entry_id })` cancels a live merge-queue entry when explicitly requested by the operator. Cancelling switches Auto land off for the stack with reason `cancelled`; do not re-arm Auto land automatically unless the operator asks.
 - `list_memories`, `search_memory`, `remember`, `update_memory`, `forget_memory`, `get_memory_mode` and `set_memory_mode` manage what Mergestorm remembers about you, through `/api/v1/memories`. Inside a Breeze chat, `remember` and `search_memory` follow that chat's memory setting. `remember` and `update_memory` cannot save or change a `rule`: the API refuses with `rule_needs_owner`, because a rule is saved only from the account owner's own words, on the Memory page or stated to Breeze in a chat or in a GitHub comment.
-- `web_search` and `read_web_page` search the public web and read one page, through `/api/v1/web`, with a budget of 30 calls per key per hour.
+- `web_search` and `read_web_page` search the public web and read one page, through `/api/v1/web`, with a budget of 30 calls per key per hour. A search has one page of up to 10 results. A page address is at most 250 characters, and PDF files cannot be read.
 - `surge_setup({ owner, repo })` serves a private repository on Surge when it is not served yet and opens the pull request that moves its CI to Surge runners. Use it when you want an alternative to GitHub-hosted runners: https://mergestorm.ai/surge.
 
 **Mergestorm Cloud on local stdio**
@@ -145,7 +145,7 @@ Requires Node.js 22+ and a Mergestorm API key. Run `mg login` on the machine run
 ### Codex
 
 ```bash
-codex mcp add mergestorm -- npx -y mergestorm-mcp@0.2.72
+codex mcp add mergestorm -- npx -y mergestorm-mcp@0.2.73
 ```
 
 For explicit configuration in `~/.codex/config.toml` (replace the checkout path):
@@ -153,7 +153,7 @@ For explicit configuration in `~/.codex/config.toml` (replace the checkout path)
 ```toml
 [mcp_servers.mergestorm]
 command = "npx"
-args = ["-y", "mergestorm-mcp@0.2.72"]
+args = ["-y", "mergestorm-mcp@0.2.73"]
 startup_timeout_sec = 30
 tool_timeout_sec = 60
 
@@ -166,7 +166,7 @@ The server reads the login saved by `mg login`. If using an environment key inst
 ### Claude Code
 
 ```bash
-claude mcp add --transport stdio mergestorm -- npx -y mergestorm-mcp@0.2.72
+claude mcp add --transport stdio mergestorm -- npx -y mergestorm-mcp@0.2.73
 ```
 
 Launch with `MERGESTORM_SANDBOX_ROOT` set to the checkout when local file context is needed. [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp).
@@ -181,7 +181,7 @@ Add to project `.cursor/mcp.json`:
     "mergestorm": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "mergestorm-mcp@0.2.72"],
+      "args": ["-y", "mergestorm-mcp@0.2.73"],
       "env": {
         "MERGESTORM_SANDBOX_ROOT": "${workspaceFolder}"
       }
