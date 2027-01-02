@@ -22,6 +22,8 @@ export type ReviewDismissInput = {
   preview?: boolean;
 };
 
+export type ReviewDismissPreviewInput = Pick<ReviewDismissInput, "owner" | "repo" | "pr_number" | "head_sha" | "review_id">;
+
 function findingText(finding: { finding_id: string; path: string | null; title: string }): string {
   return `${finding.finding_id} (${finding.path ?? "review body"}: ${finding.title})`;
 }
@@ -54,14 +56,33 @@ function reviewDismissSummary(result: PrFindingDismissResult): string {
   }
   const vortex = result.gate.vortex;
   if (vortex?.cleared) {
-    lines.push("Vortex gate cleared at this head: every Vortex Blocker (error finding) at this head is dismissed. CI and Auto land policy are unchanged.");
-  } else if (vortex?.message && vortex.reason !== "review_findings_open") {
+    lines.push("Vortex gate cleared at this head: no Vortex finding at this head holds landing. CI and Auto land policy are unchanged.");
+  } else if (vortex?.message) {
     lines.push(`Vortex gate not cleared: ${vortex.message}`);
   }
   return lines.join("\n");
 }
 
+export async function reviewDismissPreview(
+  { owner, repo, pr_number, head_sha, review_id }: ReviewDismissPreviewInput,
+  cfg?: Config,
+): Promise<ToolPayload> {
+  return requestDismissal(
+    "review_dismiss_preview",
+    { owner, repo, pr_number, head_sha, ...(review_id !== undefined ? { review_id } : {}), preview: true },
+    cfg,
+  );
+}
+
 export async function reviewDismiss(input: ReviewDismissInput, cfg?: Config): Promise<ToolPayload> {
+  return requestDismissal("review_dismiss", input, cfg);
+}
+
+async function requestDismissal(
+  tool: "review_dismiss" | "review_dismiss_preview",
+  input: ReviewDismissInput,
+  cfg?: Config,
+): Promise<ToolPayload> {
   const request: PrFindingDismissInput = {
     owner: input.owner,
     repo: input.repo,
@@ -77,7 +98,7 @@ export async function reviewDismiss(input: ReviewDismissInput, cfg?: Config): Pr
   const outcome = await dismissPrFindings(request, cfg);
   if (!outcome.ok) {
     return {
-      summary: `review_dismiss refused (${outcome.error}): ${outcome.message}`,
+      summary: `${tool} refused (${outcome.error}): ${outcome.message}`,
       isError: true,
       data: { error: { code: outcome.error, message: outcome.message, status: outcome.status } },
     };

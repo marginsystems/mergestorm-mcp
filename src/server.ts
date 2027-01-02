@@ -32,7 +32,7 @@ import { queueCancel, queueCancelSchema } from "./tools/queue-cancel.js";
 import { queueStatus } from "./tools/queue-status.js";
 import { repoScanStart, repoScanStartSchema, repoScanWait, repoScanWaitSchema } from "./tools/repo-scan.js";
 import { repoSettingsGet, repoSettingsSet, repoSettingsSetSchema } from "./tools/repo-settings.js";
-import { reviewDismiss } from "./tools/review-dismiss.js";
+import { reviewDismiss, reviewDismissPreview } from "./tools/review-dismiss.js";
 import { reviewList } from "./tools/review-list.js";
 import { reviewStartPr, reviewStopPr } from "./tools/review-start.js";
 import { reviewSubmit } from "./tools/review-submit.js";
@@ -60,7 +60,7 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 export { fail };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.74";
+export const MCP_SERVER_VERSION = "0.2.75";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
 export const MCP_PRIVATE_TOOL_GROUPS = ["scan"] as const;
@@ -92,6 +92,7 @@ export const MCP_CORE_TOOL_NAMES = [
   "review_wait",
   "review_wait_pr",
   "review_dismiss",
+  "review_dismiss_preview",
   "review_start_pr",
   "review_stop_pr",
   "cyclone_start",
@@ -372,7 +373,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Dismiss Vortex findings",
       description:
-        "Audited dismissal of Vortex findings at the PR's live head_sha: ones verified wrong/non-actionable, or ones the author, the repository owner or someone with write access (unless the account limits comment requests to its owner) declined (keep as is) or deferred (fix later). Pass finding_ids (comment id, offdiff-<n>, or dismiss_id; preview: true lists them) or scope \"review\", plus reason (>=20 chars); omit review_id unless disambiguating multiple reviews. For such a decision the reason quotes it; evidence_url (their comment or a tracking issue) is optional. Returns gate status and stack watch.",
+        "Audited dismissal of Vortex findings at the PR's live head_sha: ones verified wrong/non-actionable, or ones the author, the repository owner or someone with write access (unless the account limits comment requests to its owner) declined (keep as is) or deferred (fix later). Pass finding_ids (comment id, offdiff-<n>, or dismiss_id; review_dismiss_preview lists them) or scope \"review\", plus reason (>=20 chars); omit review_id unless disambiguating multiple reviews. For such a decision the reason quotes it; evidence_url (their comment or a tracking issue) is optional. Returns gate status and stack watch.",
       inputSchema: {
         owner: z.string().min(1),
         repo: z.string().min(1),
@@ -397,6 +398,24 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     repo: z.string().min(1),
     pr_number: z.number().int().min(1),
   };
+
+  addTool(
+    "review_dismiss_preview",
+    {
+      title: "List Vortex findings to dismiss",
+      description:
+        "List the open Vortex findings at the PR's live head_sha with the finding_ids review_dismiss takes, and what the seam gate says. Writes nothing. Omit review_id unless disambiguating multiple reviews.",
+      inputSchema: {
+        ...prInput,
+        head_sha: z.string().regex(/^[0-9a-fA-F]{40}$/),
+        review_id: z.number().int().min(1).optional(),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (cfg, args) => {
+      return ok(await reviewDismissPreview(args, cfg));
+    },
+  );
 
   addTool(
     "review_start_pr",

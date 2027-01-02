@@ -98,6 +98,11 @@ test("hosted endpoint lists every tool except the ones that read the local works
   assert.ok(!("cwd" in (issue.inputSchema.properties ?? {})));
   assert.deepEqual([...(issue.inputSchema.required ?? [])].sort(), ["owner", "repo", "title"]);
   assert.equal(tools.find((tool) => tool.name === "stack_status")?.annotations?.readOnlyHint, true);
+  const hints = (name: string) => {
+    const annotations = tools.find((tool) => tool.name === name)?.annotations;
+    return [annotations?.readOnlyHint, annotations?.destructiveHint, annotations?.idempotentHint];
+  };
+  assert.deepEqual([hints("review_dismiss"), hints("review_dismiss_preview")], [[false, true, true], [true, false, true]]);
 });
 
 test("hosted whoami with a key the API refuses returns the auth error, not another account", async (t) => {

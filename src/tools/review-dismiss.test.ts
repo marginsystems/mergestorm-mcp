@@ -113,6 +113,37 @@ test("review_dismiss accepts a call without review_id through the MCP schema", a
   }
 });
 
+test("review_dismiss_preview can only list: a reason, ids or a scope in the call never reach the server", async () => {
+  originalFetch = globalThis.fetch;
+  const sent: unknown[] = [];
+  let answer = () => Response.json({ ...result, status: "preview", dismissed: [], remaining: result.dismissed, all_dismissed: false, stack_id: null });
+  globalThis.fetch = async (_input, init) => {
+    sent.push(JSON.parse(String(init?.body)));
+    return answer();
+  };
+  const server = createMergestormMcpServer({ config: cfg });
+  const client = new Client({ name: "test", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  const identity = { owner: "o", repo: "r", pr_number: 1, head_sha: HEAD };
+  const call = (args: Record<string, unknown>) => client.callTool({ name: "review_dismiss_preview", arguments: { ...identity, ...args } });
+  try {
+    const listed = await call({ finding_ids: ["4118393726"], reason: "the cited guard already exists at the head", scope: "review", preview: false });
+    assert.equal(listed.isError, undefined);
+    assert.match(String((listed.structuredContent as { status?: string }).status), /preview/);
+    await call({ review_id: 5 });
+    assert.deepEqual(sent, [{ ...identity, preview: true }, { ...identity, review_id: 5, preview: true }]);
+
+    answer = () => Response.json({ error: "stale_head", message: "The head moved." }, { status: 409 });
+    const refused = await call({});
+    assert.equal(refused.isError, true);
+    assert.match(JSON.stringify(refused.content), /review_dismiss_preview refused \(stale_head\)/);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("review_dismiss returns a refusal as an error envelope with the server code", async () => {
   originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>
@@ -164,22 +195,23 @@ test("review_dismiss says when a Core review's dismissal cleared the Vortex gate
 
 test("review_dismiss says why a Core review's dismissal left the Vortex gate shut", async () => {
   originalFetch = globalThis.fetch;
-  globalThis.fetch = async () =>
-    Response.json({
-      ...result,
-      review_kind: "core",
-      gate: {
-        seam: null,
-        vortex: { cleared: false, reason: "coverage_incomplete", message: "Vortex has not reviewed every file at this head yet." },
-        other_gates: "unchanged",
-      },
-      stack_id: null,
-    });
-  const payload = await reviewDismiss(
-    { owner: "o", repo: "r", pr_number: 1, head_sha: HEAD, review_id: 5, scope: "review", reason: "every finding here was verified wrong" },
-    cfg,
-  );
-  assert.match(payload.summary, /Vortex gate not cleared: Vortex has not reviewed every file at this head yet\./);
+  for (const [reason, message] of [
+    ["coverage_incomplete", "Vortex has not reviewed every file at this head yet."],
+    ["review_findings_open", "1 Vortex finding at this head is still open and holds landing. Fix it or dismiss it too."],
+  ] as const) {
+    globalThis.fetch = async () =>
+      Response.json({
+        ...result,
+        review_kind: "core",
+        gate: { seam: null, vortex: { cleared: false, reason, message }, other_gates: "unchanged" },
+        stack_id: null,
+      });
+    const payload = await reviewDismiss(
+      { owner: "o", repo: "r", pr_number: 1, head_sha: HEAD, review_id: 5, scope: "review", reason: "every finding here was verified wrong" },
+      cfg,
+    );
+    assert.ok(payload.summary.includes(`Vortex gate not cleared: ${message}`), payload.summary);
+  }
 });
 
 test("MCP review_dismiss rejects a short head SHA before calling the API", async () => {

@@ -3,11 +3,11 @@
 [![marginsystems/mergestorm-mcp MCP server](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp/badges/score.svg)](https://glama.ai/mcp/servers/marginsystems/mergestorm-mcp)
 [![MCP Badge](https://lobehub.com/badge/mcp/marginsystems-mergestorm-mcp)](https://lobehub.com/mcp/marginsystems-mergestorm-mcp)
 
-The current release is `mergestorm-mcp@0.2.74` and requires `mergestorm >= 0.3.108`.
+The current release is `mergestorm-mcp@0.2.75` and requires `mergestorm >= 0.3.109`.
 
 For reliability and usage counts, the stdio server reports the tool name, client family, elapsed time, result category and a random invocation ID to the configured Mergestorm API under your account. These reports exclude tool arguments, outputs, file paths and error messages. Set `MERGESTORM_MCP_USAGE=0` in the server environment to disable these stdio reports.
 
-Mergestorm provides 39 core tools over stdio and 26 on the hosted endpoint. The default stdio tools are `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`, `browser_queue`, `browser_open`, `browser_act`, `browser_snapshot` and `browser_close`.
+Mergestorm provides 40 core tools over stdio and 27 on the hosted endpoint. The default stdio tools are `whoami`, `credits`, `review_list`, `review_submit`, `review_wait`, `review_wait_pr`, `review_dismiss`, `review_dismiss_preview`, `review_start_pr`, `review_stop_pr`, `cyclone_start`, `cyclone_job`, `issue_create`, `issue_review_wait`, `stack_adopt`, `stack_enqueue`, `stack_list`, `stack_publish`, `stack_publish_status`, `stack_recover`, `stack_restack`, `stack_set`, `stack_status`, `stack_wait`, `queue_cancel`, `queue_status`, `settings_get`, `settings_set`, `repo_settings_get`, `repo_settings_set`, `surge_setup`, `box_run`, `box_wait`, `box_list`, `box_stop`, `browser_queue`, `browser_open`, `browser_act`, `browser_snapshot` and `browser_close`.
 
 If Mergestorm is useful to you, please star [marginsystems/mergestorm-mcp](https://github.com/marginsystems/mergestorm-mcp) on GitHub: it helps other developers find it.
 
@@ -30,11 +30,11 @@ Every tool declares MCP `annotations` for read-only access, destructive changes,
 
 - **People's decisions.** A declined or deferred finding is dismissed only after the author, the repository owner or someone with write access (unless the account limits comment requests to its owner) said so. The `reason` says who decided and quotes them, and `evidence_url` is their comment, or a tracking issue when they name one. A tracking issue is not required. The agent never declines or defers a finding on its own judgment.
 - **Exact identity.** `head_sha` is the PR's live head and `review_id` is a Vortex review (Core or seam) made at that head. `finding_ids` are that review's GitHub review comment ids (`offdiff-<n>` for a finding listed only in the review body, `review` for a body-only review). `scope: "review"` with no `finding_ids` covers every finding of the review.
-- **Preview first.** `preview: true` lists the review's finding ids and the seam gate, and writes nothing.
+- **Preview first.** `review_dismiss_preview({ owner, repo, pr_number, head_sha, review_id? })` lists the review's finding ids and the seam gate, and writes nothing. It is marked read-only, so a client does not ask for approval the way it does for a dismissal. `preview: true` on `review_dismiss` gives the same answer.
 - **Authorization.** The API key's account must monitor the repository or own the PR's stack, and its linked GitHub account needs write access to the repository.
 - **Refusals.** A moved head (`stale_head`), an active Vortex review at `head_sha` (`409 review_in_progress`), another review (`review_mismatch`, `review_not_found`), an id outside that review (`unknown_finding`), a thin `reason` (`invalid_input`) or a missing permission (`forbidden`) is refused, and nothing is written. `<!-- vortex-fixed -->` reply reviews are ignored when matching Vortex reviews at a head.
 - **Audit and retries.** Each finding is stored with the actor's GitHub login, the reason, `evidence_url`, the scope and the time. A retry reports the earlier record under `already_dismissed`.
-- **Gates.** `gate.seam.cleared` is true only when every finding of that integration review is dismissed and it is still the member's current seam verdict. `gate.vortex.cleared` is true once every Vortex Blocker (error finding) at the live head is dismissed (every Core review merged into that head) and no Vortex review of the head is running or incomplete; with a warning still open the head reads `comment`, which Auto land accepts; otherwise `gate.vortex.reason` and `message` say what still holds it: that head's Vortex verdict becomes approve for Auto land, the stack watch, the dashboard and Cyclone. A partial dismissal clears nothing. CI and Auto land policy are unchanged (`gate.other_gates: "unchanged"`). For a stack PR the result carries `watch` with the next `stack_wait` call.
+- **Gates.** `gate.seam.cleared` is true only when every finding of that integration review is dismissed and it is still the member's current seam verdict. `gate.vortex.cleared` is true once every Blocker and every Important finding at the live head is dismissed (every Core review merged into that head) and no Vortex review of the head is running or incomplete. Auto land, the merge queue, the stack watch and the dashboard use the same rule. Otherwise `gate.vortex.reason` and `message` say what still holds the head; `review_findings_open` means that findings there still hold landing. A partial dismissal clears nothing. CI and Auto land policy are unchanged (`gate.other_gates: "unchanged"`). For a stack PR the result carries `watch` with the next `stack_wait` call.
 - **No resurfacing.** Vortex does not raise a dismissed finding again on the same diff: the same head, or a restack whose diff is unchanged.
 
 `issue_create({ title, body?, labels?, owner?, repo?, cwd? })` opens a GitHub issue through Mergestorm with no GitHub credentials: the Surge App creates it and names the caller in the body. It defaults to the origin repository of `cwd`. Labels must already exist on the repository. The same title again returns the open issue it already made (`created: false`), so a retry does not duplicate it. Then call `issue_review_wait` and open the pull request, with `Fixes #<number>` in the commit or pull request body, only once the issue is approved.
@@ -159,7 +159,7 @@ Requires Node.js 22+ and a Mergestorm API key. Run `mg login` on the machine run
 ### Codex
 
 ```bash
-codex mcp add mergestorm -- npx -y mergestorm-mcp@0.2.74
+codex mcp add mergestorm -- npx -y mergestorm-mcp@0.2.75
 ```
 
 For explicit configuration in `~/.codex/config.toml` (replace the checkout path):
@@ -167,7 +167,7 @@ For explicit configuration in `~/.codex/config.toml` (replace the checkout path)
 ```toml
 [mcp_servers.mergestorm]
 command = "npx"
-args = ["-y", "mergestorm-mcp@0.2.74"]
+args = ["-y", "mergestorm-mcp@0.2.75"]
 startup_timeout_sec = 30
 tool_timeout_sec = 60
 
@@ -180,7 +180,7 @@ The server reads the login saved by `mg login`. If using an environment key inst
 ### Claude Code
 
 ```bash
-claude mcp add --transport stdio mergestorm -- npx -y mergestorm-mcp@0.2.74
+claude mcp add --transport stdio mergestorm -- npx -y mergestorm-mcp@0.2.75
 ```
 
 Launch with `MERGESTORM_SANDBOX_ROOT` set to the checkout when local file context is needed. [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp).
@@ -195,7 +195,7 @@ Add to project `.cursor/mcp.json`:
     "mergestorm": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "mergestorm-mcp@0.2.74"],
+      "args": ["-y", "mergestorm-mcp@0.2.75"],
       "env": {
         "MERGESTORM_SANDBOX_ROOT": "${workspaceFolder}"
       }

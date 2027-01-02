@@ -9,7 +9,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "mergestorm-mcp@0.2.74"
+        "mergestorm-mcp@0.2.75"
       ]
     }
   }

@@ -141,7 +141,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 39);
+      assert.equal(listed.tools.length, 40);
       for (const name of ["box_run", "browser_open"]) {
         const description = listed.tools.find(tool => tool.name === name)?.description ?? "";
         assert.match(description, /NVIDIA access is restricted/);
@@ -157,7 +157,7 @@ describe("stdio", { concurrency: false }, () => {
         return [tool.name, hints];
       }));
       for (const name of [
-        "whoami", "credits", "review_list", "review_wait", "review_wait_pr", "stack_list",
+        "whoami", "credits", "review_list", "review_wait", "review_wait_pr", "review_dismiss_preview", "stack_list",
         "stack_status", "stack_wait", "queue_status", "settings_get", "stack_publish_status", "repo_settings_get", "cyclone_job", "issue_review_wait", "box_wait", "box_list", "browser_snapshot", "browser_queue",
       ]) {
         assert.deepEqual(annotations[name], { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, name);
@@ -255,7 +255,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_ALL_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 48);
+      assert.equal(listed.tools.length, 49);
       const annotations = Object.fromEntries(listed.tools.map((tool) => {
         const { title: _title, ...hints } = tool.annotations ?? {};
         return [tool.name, hints];
@@ -306,7 +306,7 @@ describe("stdio", { concurrency: false }, () => {
         listed.tools.map((tool) => tool.name).sort(),
         [...MCP_TOOL_NAMES].sort(),
       );
-      assert.equal(listed.tools.length, 39);
+      assert.equal(listed.tools.length, 40);
     } finally {
       await chatEnvClient.close();
     }
