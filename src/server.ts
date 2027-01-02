@@ -30,6 +30,7 @@ import {
 } from "./tools/memory.js";
 import { queueCancel, queueCancelSchema } from "./tools/queue-cancel.js";
 import { queueStatus } from "./tools/queue-status.js";
+import { repoScanStart, repoScanStartSchema, repoScanWait, repoScanWaitSchema } from "./tools/repo-scan.js";
 import { repoSettingsGet, repoSettingsSet, repoSettingsSetSchema } from "./tools/repo-settings.js";
 import { reviewDismiss } from "./tools/review-dismiss.js";
 import { reviewList } from "./tools/review-list.js";
@@ -48,8 +49,9 @@ import { stackSet } from "./tools/stack-set.js";
 import { stackStatus } from "./tools/stack-status.js";
 import { hostedToolResult, stackWait, stackWaitSchema } from "./tools/stack-wait.js";
 import { surgeSetup } from "./tools/surge-setup.js";
-import type { ListedTool } from "./tools/types.js";
-import { fail, ok } from "./tool-result.js";
+import type { ListedTool, ToolSchema } from "./tools/types.js";
+import { configForCall, namingTheTeam, teamArgument } from "./tools/team.js";
+import { fail, ok, type ToolResult } from "./tool-result.js";
 import { createWebToolHandlers, readWebPageSchema, webSearchSchema } from "./tools/web.js";
 import { whoami } from "./tools/whoami.js";
 import { measureStdioTool } from "./usage.js";
@@ -58,10 +60,12 @@ export { MCP_HOSTED_SERVER_INSTRUCTIONS };
 export { fail };
 
 export const MCP_SERVER_NAME = "mergestorm";
-export const MCP_SERVER_VERSION = "0.2.73";
+export const MCP_SERVER_VERSION = "0.2.74";
 
 export const MCP_OPTIONAL_TOOL_GROUPS = ["memory", "web"] as const;
-export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number];
+export const MCP_PRIVATE_TOOL_GROUPS = ["scan"] as const;
+export type McpPrivateToolGroup = (typeof MCP_PRIVATE_TOOL_GROUPS)[number];
+export type McpToolGroup = (typeof MCP_OPTIONAL_TOOL_GROUPS)[number] | McpPrivateToolGroup;
 
 export const MCP_MEMORY_TOOL_NAMES = [
   "list_memories",
@@ -77,6 +81,8 @@ export const MCP_WEB_TOOL_NAMES = [
   "web_search",
   "read_web_page",
 ] as const;
+
+export const MCP_SCAN_TOOL_NAMES = ["repo_scan_start", "repo_scan_wait"] as const;
 
 export const MCP_CORE_TOOL_NAMES = [
   "whoami",
@@ -126,6 +132,8 @@ export const MCP_TOOL_NAMES = MCP_CORE_TOOL_NAMES;
 
 export const MCP_WORKSPACE_TOOL_NAMES = ["review_submit", "review_wait", "stack_publish", "stack_publish_status", "box_run", "box_wait", "box_list", "box_stop", ...BROWSER_TOOL_NAMES] as const;
 
+export const MCP_PERSONAL_TOOL_NAMES: readonly string[] = ["box_run", "box_wait", "box_list", "box_stop", ...BROWSER_TOOL_NAMES, ...MCP_MEMORY_TOOL_NAMES, ...MCP_WEB_TOOL_NAMES, ...MCP_SCAN_TOOL_NAMES];
+
 export const MCP_HOSTED_TOOL_NAMES = MCP_CORE_TOOL_NAMES.filter(
   (name) => !(MCP_WORKSPACE_TOOL_NAMES as readonly string[]).includes(name),
 );
@@ -148,21 +156,19 @@ export function parseMcpToolGroups(raw: string | null | undefined): Set<McpToolG
     const token = part.trim().toLowerCase();
     if (token === "all") {
       for (const group of MCP_OPTIONAL_TOOL_GROUPS) groups.add(group);
-    } else if (token === "memory" || token === "web") {
+    } else if (token === "memory" || token === "web" || token === "scan") {
       groups.add(token);
     }
   }
   return groups;
 }
 
-function resolveEnabledGroups(
-  includeTools: MergestormMcpServerOptions["includeTools"],
-  chatId: string | null,
-): Set<McpToolGroup> {
-  if (includeTools === "all") return new Set(MCP_OPTIONAL_TOOL_GROUPS);
-  if (includeTools) return new Set(includeTools);
-  if (chatId) return new Set(MCP_OPTIONAL_TOOL_GROUPS);
-  return new Set();
+function resolveEnabledGroups({ includeTools, hosted, privateTools = [] }: MergestormMcpServerOptions, chatId: string | null): Set<McpToolGroup> {
+  const asked = includeTools === "all" || (!includeTools && hosted && chatId) ? MCP_OPTIONAL_TOOL_GROUPS : includeTools ?? [];
+  const groups = new Set<McpToolGroup>(asked);
+  if (hosted) for (const group of MCP_PRIVATE_TOOL_GROUPS) groups.delete(group);
+  for (const group of privateTools) groups.add(group);
+  return groups;
 }
 
 export type MergestormMcpServerOptions = {
@@ -171,21 +177,28 @@ export type MergestormMcpServerOptions = {
   reportStdioUsage?: boolean;
   chatId?: string | null;
   includeTools?: ReadonlySet<McpToolGroup> | readonly McpToolGroup[] | "all";
+  privateTools?: readonly McpPrivateToolGroup[];
   boxRuns?: BoxRuns;
   browsers?: BrowserSessions;
 };
 
 const HOSTED_WAIT_MAX_S = 45;
 
-function listedAsClosedObject(input: Record<string, unknown> | z.ZodObject): z.ZodObject {
-  const object = input instanceof z.ZodObject ? input : z.object(input as z.ZodRawShape);
-  return object.meta({ additionalProperties: false });
+type ToolArgs<S extends ToolSchema> = S extends z.ZodObject ? z.infer<S> : S extends z.ZodRawShape ? z.infer<z.ZodObject<S>> : never;
+type ToolListing<S extends ToolSchema> = { title?: string; description?: string; inputSchema?: S; annotations?: ToolAnnotations };
+type ToolCall = { signal?: AbortSignal };
+type ToolHandler<S extends ToolSchema> = (cfg: Config | undefined, args: ToolArgs<S>, call: ToolCall) => Promise<ToolResult>;
+
+function listedAsClosedObject(input: ToolSchema | undefined, choosesTeam: boolean): z.ZodObject | null {
+  if (!input && !choosesTeam) return null;
+  const own = input instanceof z.ZodObject ? input : z.object(input ?? {});
+  return (choosesTeam ? own.extend({ team: teamArgument }) : own).meta({ additionalProperties: false });
 }
 
 export function createMergestormMcpServer(options: MergestormMcpServerOptions = {}): McpServer {
   const { config, hosted = false } = options;
   const chatId = breezeChatId(options.chatId ?? (hosted ? null : process.env.MERGESTORM_CHAT_ID));
-  const enabledGroups = resolveEnabledGroups(options.includeTools, hosted ? chatId : null);
+  const enabledGroups = resolveEnabledGroups(options, chatId);
   const server = new McpServer(
     {
       name: MCP_SERVER_NAME,
@@ -198,47 +211,44 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
   );
   registerMcpResources(server, hosted);
 
-  const registerTool = server.registerTool.bind(server) as (
-    name: string,
-    config: {
-      title?: string;
-      description?: string;
-      inputSchema?: Record<string, unknown> | z.ZodObject;
-      annotations?: ToolAnnotations;
-    },
-    cb: (...args: any[]) => unknown,
-  ) => void;
   const waitMaxS = hosted ? HOSTED_WAIT_MAX_S : 300;
-  const addTool: typeof registerTool = (name, toolConfig, cb) => {
+  const addTool = <S extends ToolSchema>(name: string, tool: ToolListing<S>, handler: ToolHandler<S>): void => {
     if (hosted && (MCP_WORKSPACE_TOOL_NAMES as readonly string[]).includes(name)) return;
-    const titled = toolConfig.annotations && toolConfig.title
-      ? { ...toolConfig, annotations: { ...toolConfig.annotations, title: toolConfig.title } }
-      : toolConfig;
-    const listed = titled.inputSchema ? { ...titled, inputSchema: listedAsClosedObject(titled.inputSchema) } : titled;
-    if (hosted) {
-      registerTool(name, listed, async (...args: any[]) => hostedToolResult((await cb(...args)) as ReturnType<typeof ok>));
-    } else if (options.reportStdioUsage) {
-      registerTool(name, listed, (...args: any[]) => measureStdioTool(
-        name, server.server.getClientVersion()?.name, async () => (await cb(...args)) as ReturnType<typeof ok>, config,
-      ));
-    } else {
-      registerTool(name, listed, cb);
-    }
+    const choosesTeam = !chatId && !MCP_PERSONAL_TOOL_NAMES.includes(name);
+    const { inputSchema, ...described } = tool;
+    const listing = described.annotations && described.title
+      ? { ...described, annotations: { ...described.annotations, title: described.title } }
+      : described;
+    const answer = async (input: Record<string, unknown>, call: ToolCall) => {
+      const { team, ...args } = choosesTeam ? input : { ...input, team: undefined };
+      const chosen = typeof team === "string" ? team : undefined;
+      try {
+        const cfg = choosesTeam ? await configForCall(config, chosen) : config;
+        const result = await handler(cfg, args as ToolArgs<S>, call);
+        return choosesTeam && cfg ? await namingTheTeam(name, result, cfg, chosen) : result;
+      } catch (err) {
+        return fail(err);
+      }
+    };
+    const run = async (input: Record<string, unknown>, call: ToolCall) => {
+      if (hosted) return hostedToolResult(await answer(input, call));
+      if (!options.reportStdioUsage) return answer(input, call);
+      return measureStdioTool(name, server.server.getClientVersion()?.name, () => answer(input, call), config);
+    };
+    const schema = listedAsClosedObject(inputSchema, choosesTeam);
+    if (schema) server.registerTool(name, { ...listing, inputSchema: schema }, (input, call) => run(input, call));
+    else server.registerTool(name, listing, (call) => run({}, call));
   };
 
   addTool(
     "whoami",
     {
       title: "Who am I",
-      description: "Return the authenticated Mergestorm account, key prefix, plan, API base (null on hosted), and server version.",
+      description: "Return the authenticated Mergestorm account, the team in use (workspace), the teams to choose from, key prefix, plan, API base (null on hosted), and server version.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async () => {
-      try {
-        return ok(await whoami(config, MCP_SERVER_VERSION));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg) => {
+      return ok(await whoami(cfg, MCP_SERVER_VERSION, { listsTeams: !chatId }));
     },
   );
 
@@ -249,12 +259,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       description: "Current standard-credit usage and reset time.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async () => {
-      try {
-        return ok(await credits(config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg) => {
+      return ok(await credits(cfg));
     },
   );
 
@@ -268,12 +274,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ limit }) => {
-      try {
-        return ok(await reviewList(limit, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { limit }) => {
+      return ok(await reviewList(limit, cfg));
     },
   );
 
@@ -307,12 +309,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await reviewSubmit(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await reviewSubmit(args, cfg));
     },
   );
 
@@ -328,12 +326,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ job_id, timeout_s }, extra) => {
-      try {
-        return ok(await reviewWait(job_id, timeout_s, config, { signal: extra.signal }));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { job_id, timeout_s }, extra) => {
+      return ok(await reviewWait(job_id, timeout_s, cfg, { signal: extra.signal }));
     },
   );
 
@@ -358,22 +352,18 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ owner, repo, pr_number, after_sha, pass, after_pass, timeout_s }, extra) => {
-      try {
-        return ok(
-          await reviewWaitPr(
-            owner,
-            repo,
-            pr_number,
-            after_sha,
-            timeout_s,
-            config,
-            { pass, afterPass: after_pass, signal: extra.signal, ...(chatId ? { chatId } : {}) },
-          ),
-        );
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { owner, repo, pr_number, after_sha, pass, after_pass, timeout_s }, extra) => {
+      return ok(
+        await reviewWaitPr(
+          owner,
+          repo,
+          pr_number,
+          after_sha,
+          timeout_s,
+          cfg,
+          { pass, afterPass: after_pass, signal: extra.signal, ...(chatId ? { chatId } : {}) },
+        ),
+      );
     },
   );
 
@@ -382,7 +372,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Dismiss Vortex findings",
       description:
-        "Audited dismissal of Vortex findings at the PR's live head_sha: ones verified wrong/non-actionable, or ones the author or repository owner declined (keep as is) or deferred (fix later). Pass finding_ids (comment id, offdiff-<n>, or dismiss_id; preview: true lists them) or scope \"review\", plus reason (>=20 chars); omit review_id unless disambiguating multiple reviews. For an owner decision the reason quotes it; evidence_url (their comment or a tracking issue) is optional. Returns gate status and stack watch.",
+        "Audited dismissal of Vortex findings at the PR's live head_sha: ones verified wrong/non-actionable, or ones the author, the repository owner or someone with write access (unless the account limits comment requests to its owner) declined (keep as is) or deferred (fix later). Pass finding_ids (comment id, offdiff-<n>, or dismiss_id; preview: true lists them) or scope \"review\", plus reason (>=20 chars); omit review_id unless disambiguating multiple reviews. For such a decision the reason quotes it; evidence_url (their comment or a tracking issue) is optional. Returns gate status and stack watch.",
       inputSchema: {
         owner: z.string().min(1),
         repo: z.string().min(1),
@@ -397,12 +387,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await reviewDismiss(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await reviewDismiss(args, cfg));
     },
   );
 
@@ -421,12 +407,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: { ...prInput, head_sha: z.string().regex(/^[0-9a-fA-F]{7,40}$/).optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await reviewStartPr(args, config, chatId));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await reviewStartPr(args, cfg, chatId));
     },
   );
 
@@ -438,12 +420,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: prInput,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await reviewStopPr(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await reviewStopPr(args, cfg));
     },
   );
 
@@ -463,12 +441,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await cycloneStart(args, config, chatId));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await cycloneStart(args, cfg, chatId));
     },
   );
 
@@ -482,12 +456,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: { dispatch_id: z.guid(), timeout_s: z.number().int().min(0).max(cycloneWaitMaxS).optional() },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ dispatch_id, timeout_s }, extra) => {
-      try {
-        return ok(await cycloneJob(dispatch_id, config, timeout_s ?? CYCLONE_JOB_WAIT_DEFAULT_S, { signal: extra.signal, maxWaitS: cycloneWaitMaxS }));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { dispatch_id, timeout_s }, extra) => {
+      return ok(await cycloneJob(dispatch_id, cfg, timeout_s ?? CYCLONE_JOB_WAIT_DEFAULT_S, { signal: extra.signal, maxWaitS: cycloneWaitMaxS }));
     },
   );
 
@@ -501,12 +471,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: hosted ? hostedIssueCreateSchema : issueCreateSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await issueCreate(args, config, hosted ? { parseGithubOriginRepo: () => null } : {}));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await issueCreate(args, cfg, hosted ? { parseGithubOriginRepo: () => null } : {}));
     },
   );
 
@@ -519,12 +485,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: issueReviewWaitSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (args, extra) => {
-      try {
-        return ok(await issueReviewWait(args, config, { signal: extra.signal }));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args, extra) => {
+      return ok(await issueReviewWait(args, cfg, { signal: extra.signal }));
     },
   );
 
@@ -537,12 +499,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: stackAdoptSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await stackAdopt(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await stackAdopt(args, cfg));
     },
   );
 
@@ -553,12 +511,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       description: "List the current user's Mergestorm stacks.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async () => {
-      try {
-        return ok(await stackList(config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg) => {
+      return ok(await stackList(cfg));
     },
   );
 
@@ -571,12 +525,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: stackPublishSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await stackPublish(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await stackPublish(args, cfg));
     },
   );
 
@@ -589,12 +539,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: stackPublishStatusSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await stackPublishStatus(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await stackPublishStatus(args, cfg));
     },
   );
 
@@ -614,20 +560,16 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async ({ stack_id, auto_land, auto_review, auto_patch, auto_resolve_conflicts, auto_fix_ci }) => {
-      try {
-        return ok(
-          await stackSet(stack_id, {
-            ...(auto_land !== undefined ? { auto_land } : {}),
-            ...(auto_review !== undefined ? { auto_review } : {}),
-            ...(auto_patch !== undefined ? { auto_patch } : {}),
-            ...(auto_resolve_conflicts !== undefined ? { auto_resolve_conflicts } : {}),
-            ...(auto_fix_ci !== undefined ? { auto_fix_ci } : {}),
-          }, config),
-        );
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { stack_id, auto_land, auto_review, auto_patch, auto_resolve_conflicts, auto_fix_ci }) => {
+      return ok(
+        await stackSet(stack_id, {
+          ...(auto_land !== undefined ? { auto_land } : {}),
+          ...(auto_review !== undefined ? { auto_review } : {}),
+          ...(auto_patch !== undefined ? { auto_patch } : {}),
+          ...(auto_resolve_conflicts !== undefined ? { auto_resolve_conflicts } : {}),
+          ...(auto_fix_ci !== undefined ? { auto_fix_ci } : {}),
+        }, cfg),
+      );
     },
   );
 
@@ -639,12 +581,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: { stack_id: z.string().min(1) },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async ({ stack_id }) => {
-      try {
-        return ok(await stackRestack(stack_id, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { stack_id }) => {
+      return ok(await stackRestack(stack_id, cfg));
     },
   );
 
@@ -656,12 +594,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: { stack_id: z.string().min(1) },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async ({ stack_id }) => {
-      try {
-        return ok(await stackEnqueue(stack_id, config, chatId));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { stack_id }) => {
+      return ok(await stackEnqueue(stack_id, cfg, chatId));
     },
   );
 
@@ -676,12 +610,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ stack_id }) => {
-      try {
-        return ok(await stackStatus(stack_id, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { stack_id }) => {
+      return ok(await stackStatus(stack_id, cfg));
     },
   );
 
@@ -694,13 +624,9 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: stackWaitSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (args, extra) => {
-      try {
-        const payload = await stackWait(args, config, { signal: extra.signal, ...(chatId ? { chatId } : {}), hosted });
-        return ok(payload);
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args, extra) => {
+      const payload = await stackWait(args, cfg, { signal: extra.signal, ...(chatId ? { chatId } : {}), hosted });
+      return ok(payload);
     },
   );
 
@@ -714,12 +640,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ stack_id }) => {
-      try {
-        return ok(await queueStatus(stack_id, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, { stack_id }) => {
+      return ok(await queueStatus(stack_id, cfg));
     },
   );
 
@@ -732,12 +654,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: stackRecoverSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await stackRecover(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await stackRecover(args, cfg));
     },
   );
 
@@ -750,12 +668,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: queueCancelSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await queueCancel(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await queueCancel(args, cfg));
     },
   );
 
@@ -764,16 +678,12 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Get repository settings",
       description:
-        "Read per-repository automation, merge queue, and issue review overrides (null inherits account setting). Pass repo as owner/repo or omit for all.",
+        "Read per-repository automation, merge queue, issue review, and review language overrides (null inherits account setting). Pass repo as owner/repo or omit for all.",
       inputSchema: { repo: z.string().min(3).optional() },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await repoSettingsGet(args ?? {}, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await repoSettingsGet(args ?? {}, cfg, { findsAccount: !chatId }));
     },
   );
 
@@ -782,16 +692,12 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Update repository settings",
       description:
-        "Set per-repository automation, merge queue, or issue review overrides for one connected owner/repo (null clears to inherit account default). Never changes account settings.",
+        "Set per-repository automation, merge queue, issue review, or review language overrides for one connected owner/repo (null clears to inherit account default). Never changes account settings.",
       inputSchema: repoSettingsSetSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await repoSettingsSet(args ?? {}, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await repoSettingsSet(args ?? {}, cfg));
     },
   );
 
@@ -804,12 +710,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       inputSchema: { owner: z.string().min(1), repo: z.string().min(1) },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await surgeSetup(args, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await surgeSetup(args, cfg));
     },
   );
 
@@ -818,15 +720,11 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Get settings",
       description:
-        "Read account automation, Swarm mode, merge queue, issue review, Cyclone connection, and stacks_ready settings.",
+        "Read account automation, Swarm mode, review language, merge queue, issue review, Cyclone connection, and stacks_ready settings.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async () => {
-      try {
-        return ok(await settingsGet(config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg) => {
+      return ok(await settingsGet(cfg));
     },
   );
 
@@ -835,7 +733,7 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
     {
       title: "Update settings",
       description:
-        "Update writable account settings (at least one key required). vortex_swarm_mode on runs the account's pull request reviews in Swarm mode and needs a paid plan, or pack credits that remain. vortex_swarm_max_enabled true runs Swarm Max: Swarm plus a search of the rest of the repository for what the change breaks. It turns Swarm on and is charged by usage, more than Swarm. Turning Swarm off turns it off. cyclone_connected, github_connected and vortex_swarm_allowed are read-only and reject the call.",
+        "Update writable account settings (at least one key required). vortex_swarm_mode on runs the account's pull request reviews in Swarm mode and needs a paid plan, or pack credits that remain. vortex_swarm_max_enabled true runs Swarm Max: Swarm plus a search of the rest of the repository for what the change breaks. It turns Swarm on and is charged by usage, more than Swarm. Turning Swarm off turns it off. vortex_swarm_trials_enabled false stops free automatic Swarm trials and their invitations in every repository. cyclone_patch_human_reviews true makes automatic fixes cover reviews written by people too. comment_requests_from_writers false keeps review requests, declined or deferred findings and Cyclone fixes asked for in pull request comments to the account owner; true, the default, also takes them from people with write access on GitHub. vortex_review_language sets the language of Vortex review comments, summaries and suggested fixes on GitHub (default en); code stays unchanged, and translated reviews use some extra credits. cyclone_connected, github_connected and vortex_swarm_allowed are read-only and reject the call.",
       inputSchema: {
         ...Object.fromEntries(
           BEARER_SETTINGS.map((row) => [row.key,
@@ -854,12 +752,8 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await settingsSet(args ?? {}, config));
-      } catch (err) {
-        return fail(err);
-      }
+    async (cfg, args) => {
+      return ok(await settingsSet(args ?? {}, cfg));
     },
   );
 
@@ -950,19 +844,34 @@ export function createMergestormMcpServer(options: MergestormMcpServerOptions = 
       },
     );
   }
+  if (enabledGroups.has("scan")) {
+    listedTools.push(
+      {
+        name: "repo_scan_start",
+        title: "Scan a repository",
+        description: "Scan a whole connected repository (not a pull request) for cleanup work: copied functions, import loops, unused exports, repeated types, loose types and very large files. Returns the scan that already runs, if there is one. Then call repo_scan_wait with next_args.",
+        inputSchema: repoScanStartSchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+        run: (args) => repoScanStart(args, config),
+      },
+      {
+        name: "repo_scan_wait",
+        title: "Wait for a repository scan",
+        description: "Wait up to 45s (0 reads once) for a repository scan. Returns progress with next_args, or the findings with their places, fix and files to change.",
+        inputSchema: repoScanWaitSchema,
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+        run: (args, signal) => repoScanWait(args, config, signal ? { signal } : {}),
+      },
+    );
+  }
   for (const tool of listedTools) {
     addTool(
       tool.name,
       { title: tool.title, description: tool.description, ...(tool.inputSchema ? { inputSchema: tool.inputSchema } : {}), annotations: tool.annotations },
-      async (...args: unknown[]) => {
-        try {
-          const { signal } = args.at(-1) as { signal?: AbortSignal };
-          const payload = await tool.run(tool.inputSchema ? args[0] : {}, signal);
-          const result = ok(payload);
-          return payload.image ? { ...result, content: [...result.content, payload.image] } : result;
-        } catch (err) {
-          return fail(err);
-        }
+      async (_cfg, args, { signal }) => {
+        const payload = await tool.run(args, signal);
+        const result = ok(payload);
+        return payload.image ? { ...result, content: [...result.content, payload.image] } : result;
       },
     );
   }

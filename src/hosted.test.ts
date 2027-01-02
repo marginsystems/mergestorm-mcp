@@ -8,11 +8,13 @@ import {
   MCP_ALL_HOSTED_TOOL_NAMES,
   MCP_HOSTED_SERVER_INSTRUCTIONS,
   MCP_HOSTED_TOOL_NAMES,
+  MCP_SCAN_TOOL_NAMES,
   MCP_SERVER_INSTRUCTIONS,
   MCP_SERVER_VERSION,
   MCP_TOOLS_HEADER,
   handleHostedMcpRequest,
   resolveHostedToolGroups,
+  type McpPrivateToolGroup,
 } from "./hosted.js";
 import { MCP_TOOL_NAMES, MCP_WORKSPACE_TOOL_NAMES } from "./server.js";
 
@@ -75,11 +77,11 @@ test("hosted whoami answers as the calling key, never the process MERGESTORM_API
   assert.equal(data.key_prefix, "msk_live_call");
   assert.equal(data.api_base, null);
   assert.equal(data.config_path, null);
-  assert.deepEqual(api.seen, [{
-    url: "/api/v1/me",
+  assert.deepEqual(api.seen, ["/api/v1/me", "/api/v1/teams"].map((url) => ({
+    url,
     authorization: `Bearer ${CALLER_KEY}`,
     client: `mergestorm-mcp-hosted/${MCP_SERVER_VERSION}`,
-  }]);
+  })));
 });
 
 test("hosted endpoint lists every tool except the ones that read the local workspace", async (t) => {
@@ -130,7 +132,7 @@ test("hosted endpoint sends instructions for an agent with no checkout and no mg
     /attention names a layer needing action/,
     /in_progress with busy\[\], actAfter "agents_idle", or landGatePending means wait/,
     /Never retarget Mergestorm-owned bases \(mg-stack-<n>, mg-park-\*\)/,
-    /Dismiss with review_dismiss only findings verified wrong or not actionable at the live head, or ones the author or repository owner has said they decline/,
+    /Dismiss with review_dismiss only findings verified wrong or not actionable at the live head, or ones the author, the repository owner or someone with write access \(unless the account limits comment requests to its owner\) has said they decline/,
     /Leave Decision required \/ human-decision findings open/,
     /mergestorm-loop: dismiss/,
     /mergestorm:\/\/docs\/stack-watch/,
@@ -152,8 +154,8 @@ test("hosted tool descriptions are short, say what comes back, and carry no loca
     assert.ok((byName.get(name)?.description ?? "").length <= 800, `${name}: ${byName.get(name)?.description?.length}`);
   }
   assert.match(byName.get("stack_wait")!.description!, /watch\.done true means stop/);
-  assert.match(byName.get("review_dismiss")!.description!, /or ones the author or repository owner declined \(keep as is\) or deferred \(fix later\)/);
-  assert.match(byName.get("review_dismiss")!.description!, /For an owner decision the reason quotes it; evidence_url \(their comment or a tracking issue\) is optional\./);
+  assert.match(byName.get("review_dismiss")!.description!, /or ones the author, the repository owner or someone with write access \(unless the account limits comment requests to its owner\) declined \(keep as is\) or deferred \(fix later\)/);
+  assert.match(byName.get("review_dismiss")!.description!, /For such a decision the reason quotes it; evidence_url \(their comment or a tracking issue\) is optional\./);
   assert.doesNotMatch(byName.get("review_dismiss")!.description!, /require/i);
   const timeout = (name: string) => (byName.get(name)!.inputSchema.properties as Record<string, { maximum?: number }>).timeout_s;
   assert.equal(timeout("stack_wait")?.maximum, 45);
@@ -205,6 +207,23 @@ test("hosted endpoint supports opt-in memory and web tool groups via query, head
     (await breezeChat.listTools()).tools.map((tool) => tool.name).sort(),
     [...MCP_ALL_HOSTED_TOOL_NAMES].sort(),
   );
+});
+
+test("a hosted caller gets the private scan group from the server only, never by asking for it", async (t) => {
+  const api = await fakeApi(t);
+  const scansWith = async (url: string, privateTools?: readonly McpPrivateToolGroup[]) => {
+    const client = new Client({ name: "hosted-scan", version: "0.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), {
+      fetch: async (input, init) => handleHostedMcpRequest(new Request(input, init), { apiKey: CALLER_KEY, apiBase: api.base, ...(privateTools ? { privateTools } : {}) }),
+    }));
+    t.after(() => client.close());
+    return (await client.listTools()).tools.map((tool) => tool.name).filter((name) => name.startsWith("repo_scan"));
+  };
+  for (const query of ["", "?tools=all", "?tools=scan"]) {
+    assert.deepEqual(await scansWith(`https://mcp.test/api/v1/mcp${query}`), [], query);
+    assert.deepEqual(await scansWith(`https://mcp.test/api/v1/mcp${query}`, ["scan"]), [...MCP_SCAN_TOOL_NAMES], query);
+  }
+  assert.deepEqual(MCP_ALL_HOSTED_TOOL_NAMES.filter((name) => name.startsWith("repo_scan")), []);
 });
 
 test("hosted attention tool result guides a client without MCP resource support", async (t) => {

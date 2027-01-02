@@ -5,6 +5,10 @@ import {
   REPO_SETTINGS_KEYS,
   listRepoSettings,
   patchRepoSettings,
+  getSettings,
+  listTeams,
+  loadConfig,
+  pinAnswered,
   repoNotConnectedMessage,
   type Config,
   type RepoSettings,
@@ -25,9 +29,16 @@ const ARG_BY_KEY = {
   merge_queue_merge_commits: "merge_queue_merge_commits",
   issue_review_enabled: "issue_review",
   issue_auto_review_enabled: "issue_auto_review",
+  comment_requests_from_writers: "comment_requests_from_writers",
+  vortex_review_language: "review_language",
 } as const;
 
 const BATCH_SIZE_ROW = BEARER_SETTINGS.find((row) => row.key === "merge_queue_batch_size") as { min: number; max: number };
+
+type ReviewLanguageRow = Extract<(typeof BEARER_SETTINGS)[number], { key: "vortex_review_language" }>;
+
+const REVIEW_LANGUAGE_ROW = BEARER_SETTINGS.find((row): row is ReviewLanguageRow => row.key === "vortex_review_language")!;
+const reviewLanguage = z.enum(REVIEW_LANGUAGE_ROW.values);
 
 export const repoSettingsSetSchema = {
   repo: z.string().min(3),
@@ -43,6 +54,11 @@ export const repoSettingsSetSchema = {
   merge_queue_merge_commits: z.boolean().nullable().optional(),
   issue_review: z.boolean().nullable().optional(),
   issue_auto_review: z.boolean().nullable().optional(),
+  comment_requests_from_writers: z.boolean().nullable().optional(),
+  review_language: reviewLanguage
+    .nullable()
+    .optional()
+    .describe("Language of Vortex review comments, summaries and suggested fixes on GitHub for this repository. Code stays unchanged. null follows the account setting (default en). Translated reviews use some extra credits."),
 };
 
 function parseRepo(raw: unknown): { owner: string; repo: string } {
@@ -51,10 +67,11 @@ function parseRepo(raw: unknown): { owner: string; repo: string } {
   return { owner: match[1]!, repo: match[2]! };
 }
 
-function words(value: boolean | number | string[] | null): string {
+function words(value: boolean | number | string | string[] | null): string {
   if (value === null) return "inherit";
   if (Array.isArray(value)) return value.length === 0 ? "none" : value.join(",");
   if (typeof value === "number") return String(value);
+  if (typeof value === "string") return value;
   return value ? "on" : "off";
 }
 
@@ -81,6 +98,14 @@ export function repoSettingsPatchFromArgs(args: Record<string, unknown>): RepoSe
       patch[key] = value;
       continue;
     }
+    if (key === "vortex_review_language") {
+      const language = reviewLanguage.nullable().safeParse(value);
+      if (!language.success) {
+        throw new CommandError(`${ARG_BY_KEY[key]} takes a supported language code or null.`, 2, "usage");
+      }
+      patch[key] = language.data;
+      continue;
+    }
     if (value !== null && typeof value !== "boolean") {
       throw new CommandError(`${ARG_BY_KEY[key]} takes true, false, or null.`, 2, "usage");
     }
@@ -96,9 +121,14 @@ export function repoSettingsPatchFromArgs(args: Record<string, unknown>): RepoSe
   return patch;
 }
 
-export async function repoSettingsGet(args: Record<string, unknown>, cfg?: Config): Promise<ToolPayload> {
+export async function repoSettingsGet(args: Record<string, unknown>, cfg?: Config, opts: { findsAccount?: boolean } = {}): Promise<ToolPayload> {
   const wanted = args.repo === undefined ? null : parseRepo(args.repo);
-  const all = await listRepoSettings(cfg);
+  let account = cfg ?? (await loadConfig());
+  if (wanted && opts.findsAccount) {
+    await getSettings(account, { repository: wanted });
+    account = pinAnswered(account);
+  }
+  const all = await listRepoSettings(account);
   if (!wanted) {
     return {
       summary: all.length === 0 ? "No repositories are connected to this account." : all.map(repoSettingsSummary).join("\n"),
@@ -107,7 +137,7 @@ export async function repoSettingsGet(args: Record<string, unknown>, cfg?: Confi
   }
   const slug = `${wanted.owner}/${wanted.repo}`.toLowerCase();
   const entry = all.find((candidate) => `${candidate.owner}/${candidate.repo}`.toLowerCase() === slug);
-  if (!entry) throw new CommandError(repoNotConnectedMessage(wanted.owner, wanted.repo));
+  if (!entry) throw new CommandError(repoNotConnectedMessage(wanted.owner, wanted.repo, opts.findsAccount ? await listTeams(account).catch(() => []) : []));
   return { summary: repoSettingsSummary(entry), data: { ...entry } };
 }
 

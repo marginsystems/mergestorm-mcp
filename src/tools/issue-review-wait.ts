@@ -9,6 +9,7 @@ import {
   pollIssueReview,
   type Config,
   type IssueReviewStatus,
+  isTeamRefusal,
 } from "mergestorm/client";
 import { z } from "zod";
 import type { ToolPayload } from "./types.js";
@@ -135,6 +136,7 @@ export async function issueReviewWait(
     }
     return withNext(status);
   } catch (err) {
+    if (isTeamRefusal(err)) throw err;
     if (err instanceof IssueReviewTimeoutError) return withNext(err.lastStatus);
     const message = err instanceof Error ? err.message : String(err);
     return failure(

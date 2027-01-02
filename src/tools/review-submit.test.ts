@@ -329,6 +329,23 @@ describe("review-write", { concurrency: false }, () => {
       }
     });
 
+    test("review_submit sends nothing of a repository that a .git file in the sandbox points at", async () => {
+      const f = await repoWithReviewDiff("mcp-planted-git-");
+      const planted = path.join(f.root, "planted");
+      write(planted, { ".git": `gitdir: ${path.join(f.repo, ".git")}\n` });
+      const mock = mockReviewFetch([{ status: 202, body: { job_id: "unexpected", status: "queued" } }]);
+      process.env.MERGESTORM_SANDBOX_ROOT = planted;
+      try {
+        for (const input of [{}, { swarm_max: true }]) {
+          await assert.rejects(reviewSubmit({ cwd: planted, base: "main", ...input }, cfg), /keeps its git data in .*, which is outside the configured sandbox root/);
+        }
+        assert.equal(mock.calls(), 0);
+      } finally {
+        await rm(f.root, { recursive: true, force: true });
+        delete process.env.MERGESTORM_SANDBOX_ROOT;
+      }
+    });
+
     test("review_submit reviews a deletion-only branch instead of reporting no_changes", async () => {
       const { root, repo } = await copyOfRepo(
         "mcp-delete-",

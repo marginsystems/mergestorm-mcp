@@ -4,6 +4,7 @@ import {
   stackWatchObligation,
   workingBranchPublication,
   type Config,
+  isTeamRefusal,
 } from "mergestorm/client";
 import { z } from "zod";
 import { withIssueReviewHint } from "./issue-review-wait.js";
@@ -93,6 +94,7 @@ export async function stackPublish(input: StackPublishInput, cfg?: Config, deps?
       data: { result, watch },
     };
   } catch (err) {
+    if (isTeamRefusal(err)) throw err;
     return failure(err, "stack_publish_failed");
   }
 }
@@ -113,6 +115,7 @@ export async function stackPublishStatus(input: StackPublishStatusInput, cfg?: C
       data: { status },
     };
   } catch (err) {
+    if (isTeamRefusal(err)) throw err;
     return failure(err, "stack_publish_status_failed");
   }
 }

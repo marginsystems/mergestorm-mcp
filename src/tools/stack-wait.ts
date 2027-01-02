@@ -1,4 +1,5 @@
 import {
+  isTeamRefusal,
   loadConfig,
   stackBlockersSummary,
   waitForStack,
@@ -15,6 +16,7 @@ import {
   type StackWatchEnvelope,
 } from "mergestorm/client";
 import { z } from "zod";
+import type { ToolResult } from "../tool-result.js";
 import type { ToolPayload } from "./types.js";
 import { chatTaskNote, trackInChat } from "./chat-task.js";
 
@@ -82,8 +84,6 @@ export function hostedStackWatch(watch: StackWatchObligation): HostedStackWatch 
   };
 }
 
-type McpTextResult = { isError?: boolean; content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown> };
-
 type HostedStackRepair = Omit<StackRepairHint, "steps" | "note"> & { next_action: string };
 
 function hostedRepairNextAction(repair: StackRepairHint): string {
@@ -144,14 +144,15 @@ function hostedRepairSummary(repair: StackRepairHint): string {
   return `\nRepair #${repair.prNumber} (${repair.kind}).${files} Next: ${hostedRepairNextAction(repair)}`;
 }
 
-export function hostedToolResult<T extends McpTextResult>(result: T): T {
+export function hostedToolResult<T extends Pick<ToolResult, "isError" | "content"> & { structuredContent?: ToolResult["structuredContent"] }>(result: T): T {
   const data = result.structuredContent;
   const watch = data?.watch as StackWatchObligation | undefined;
   const repair = data?.repair as StackRepairHint | null | undefined;
   const hasWatch = !!watch && typeof watch.message === "string";
   const hasRepair = !!repair && typeof repair.steps === "string";
   if (!data || (!hasWatch && !hasRepair)) return result;
-  let text = result.content[0]?.text ?? "";
+  const summary = result.content[0];
+  let text = summary?.type === "text" ? summary.text : "";
   const structured: Record<string, unknown> = { ...data };
   if (hasWatch) {
     const hosted = hostedStackWatch(watch);
@@ -221,6 +222,7 @@ export async function stackWait(
     }, deps);
   } catch (err) {
     if (err instanceof StackWatchError) {
+      if (isTeamRefusal(err.cause)) throw err.cause;
       const envelope = { ...err.lastEnvelope, watch: envelopeWatch(err.lastEnvelope) };
       return {
         summary: stackWaitSummary(envelope, deps.hosted),

@@ -1,4 +1,4 @@
-import { adoptStack, CommandError, stackWatchObligation, type Config } from "mergestorm/client";
+import { adoptStack, CommandError, stackWatchObligation, type Config, isTeamRefusal } from "mergestorm/client";
 import { z } from "zod";
 import { stackSetPatch } from "./stack-set.js";
 import { withWatchText } from "./stack-wait.js";
@@ -46,6 +46,7 @@ export async function stackAdopt(input: StackAdoptInput, cfg?: Config): Promise<
       data: { owner, repo, pr_number, result, watch },
     };
   } catch (err) {
+    if (isTeamRefusal(err)) throw err;
     const message = err instanceof Error ? err.message : String(err);
     return {
       summary: withIssueReviewHint(err, message),

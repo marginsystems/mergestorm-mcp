@@ -1,5 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { MCP_SERVER_VERSION, createMergestormMcpServer, parseMcpToolGroups, type McpToolGroup } from "./server.js";
+import { MCP_SERVER_VERSION, createMergestormMcpServer, parseMcpToolGroups, type McpPrivateToolGroup, type McpToolGroup } from "./server.js";
 
 export {
   MCP_ALL_HOSTED_TOOL_NAMES,
@@ -8,11 +8,13 @@ export {
   MCP_HOSTED_SERVER_INSTRUCTIONS,
   MCP_HOSTED_TOOL_NAMES,
   MCP_MEMORY_TOOL_NAMES,
+  MCP_SCAN_TOOL_NAMES,
   MCP_SERVER_INSTRUCTIONS,
   MCP_SERVER_NAME,
   MCP_SERVER_VERSION,
   MCP_WEB_TOOL_NAMES,
   parseMcpToolGroups,
+  type McpPrivateToolGroup,
   type McpToolGroup,
 } from "./server.js";
 
@@ -24,6 +26,7 @@ export type HostedMcpCaller = {
   apiBase: string;
   chatId?: string | null;
   includeTools?: ReadonlySet<McpToolGroup> | readonly McpToolGroup[] | "all";
+  privateTools?: readonly McpPrivateToolGroup[];
 };
 
 export function resolveHostedToolGroups(request: Request): Set<McpToolGroup> | undefined {
@@ -48,6 +51,7 @@ export async function handleHostedMcpRequest(request: Request, caller: HostedMcp
     hosted: true,
     chatId: caller.chatId ?? null,
     includeTools: caller.includeTools ?? resolveHostedToolGroups(request),
+    ...(caller.privateTools ? { privateTools: caller.privateTools } : {}),
     config: {
       apiKey: caller.apiKey,
       apiBase: caller.apiBase,

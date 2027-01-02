@@ -98,6 +98,7 @@ describe("handlers", { concurrency: false }, () => {
     ignored_bot_logins: ["renovate"],
     vortex_bot_skip_check: "none",
     vortex_findings_check: "neutral",
+    vortex_review_language: "en",
     cyclone_patch_failure_check: "failure",
     auto_review_enabled: true,
     auto_patch_enabled: false,
@@ -108,6 +109,8 @@ describe("handlers", { concurrency: false }, () => {
     review_unit_land_prs_enabled: false,
     cyclone_skip_ci_enabled: true,
     cyclone_patch_unverified_languages: false,
+    cyclone_patch_human_reviews: false,
+    comment_requests_from_writers: true,
     vortex_seam_specialist_enabled: true,
     vortex_governance_specialist_enabled: false,
     vortex_swarm_mode: "off",
@@ -357,7 +360,7 @@ describe("handlers", { concurrency: false }, () => {
     originalApiKey = process.env.MERGESTORM_API_KEY;
     process.env.MERGESTORM_API_KEY = cfg.apiKey;
     originalFetch ??= globalThis.fetch;
-    const patch = { ignored_bot_logins: ["renovate"], vortex_findings_check: "failure", vortex_bot_skip_check: "neutral", cyclone_patch_failure_check: "neutral", vortex_swarm_mode: "on", vortex_swarm_max_enabled: true };
+    const patch = { ignored_bot_logins: ["renovate"], vortex_findings_check: "failure", vortex_review_language: "ja", vortex_bot_skip_check: "neutral", cyclone_patch_failure_check: "neutral", vortex_swarm_mode: "on", vortex_swarm_max_enabled: true };
     globalThis.fetch = async (_input, init) => {
       assert.deepEqual(JSON.parse(String(init?.body)), patch);
       return Response.json({ ...settingsBody, ...patch });
@@ -378,6 +381,42 @@ describe("handlers", { concurrency: false }, () => {
       }
       const olderName = await client.callTool({ name: "settings_set", arguments: { vortex_swarm_mode: "max" } });
       assert.equal(olderName.isError, true);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("MCP settings tools offer the review language for the account and for one repository", async () => {
+    originalFetch ??= globalThis.fetch;
+    const sent: unknown[] = [];
+    globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body));
+      sent.push(body);
+      return Response.json({ owner: "acme", repo: "app", ...body });
+    };
+    const server = createMergestormMcpServer({ chatId: null, config: { apiKey: cfg.apiKey, apiBase: cfg.apiBase, ignoreEnv: true } });
+    const client = new Client({ name: "review-language-test", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const { tools } = await client.listTools();
+      const account = tools.find((tool) => tool.name === "settings_set")!;
+      const codes = (account.inputSchema.properties as Record<string, { enum?: string[] }>).vortex_review_language?.enum ?? [];
+      assert.equal(codes[0], "en");
+      assert.ok(codes.includes("pt-BR"));
+      assert.match(account.description ?? "", /vortex_review_language sets the language of Vortex review comments, summaries and suggested fixes on GitHub \(default en\); code stays unchanged, and translated reviews use some extra credits\./);
+      const repo = tools.find((tool) => tool.name === "repo_settings_set")!;
+      const offered = JSON.stringify(repo.inputSchema.properties?.review_language);
+      for (const code of codes) assert.ok(offered.includes(`"${code}"`), code);
+      for (const value of ["pt-BR", null]) {
+        const result = await client.callTool({ name: "repo_settings_set", arguments: { repo: "acme/app", review_language: value } });
+        assert.ok(!result.isError, String(value));
+      }
+      const refused = await client.callTool({ name: "repo_settings_set", arguments: { repo: "acme/app", review_language: "xx" } });
+      assert.equal(refused.isError, true);
+      assert.deepEqual(sent, [{ vortex_review_language: "pt-BR" }, { vortex_review_language: null }]);
     } finally {
       await client.close();
       await server.close();

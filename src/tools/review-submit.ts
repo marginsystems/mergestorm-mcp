@@ -9,6 +9,7 @@ import {
   formatReviewSubmitError,
   loadConfig,
   loadReviewContext,
+  pinAnswered,
   pollReview,
   rateLimitedMessage,
   reviewRefusalMessage,
@@ -20,7 +21,7 @@ import {
   type SubmittedReview,
 } from "mergestorm/client";
 import { payloadFromRateLimit, payloadFromRow } from "./envelope.js";
-import { assertInsideSandbox, mcpSandboxRoot } from "./sandbox.js";
+import { assertInsideSandbox, assertReviewInsideSandbox, mcpSandboxRoot } from "./sandbox.js";
 import type { ToolPayload } from "./types.js";
 
 /** Hard maximum for an explicitly requested MCP poll slice. */
@@ -77,7 +78,7 @@ async function submitCollected(
   });
   if (input.swarm_max) {
     const cwd = input.cwd ?? process.cwd();
-    await assertInsideSandbox(cwd, mcpSandboxRoot());
+    await assertReviewInsideSandbox(cwd);
     const collected = await collectSwarmMaxInput(
       input.base?.trim() || discoverTrunk(cwd),
       input.head?.trim() || "HEAD",
@@ -128,7 +129,7 @@ async function resolveInput(input: ReviewSubmitInput): Promise<ReviewInput | nul
     };
   }
 
-  await assertInsideSandbox(cwd, sandboxRoot);
+  await assertReviewInsideSandbox(cwd, sandboxRoot);
   const base = input.base?.trim() || discoverTrunk(cwd);
   return collectReviewInput(base, head, cwd, sandboxRoot);
 }
@@ -202,7 +203,7 @@ export async function reviewSubmit(
 
   let row: ReviewJobRow;
   try {
-    row = await pollReview(resolved, jobId, {
+    row = await pollReview(pinAnswered(resolved), jobId, {
       timeoutMs,
       intervalMs: opts.pollIntervalMs,
     });

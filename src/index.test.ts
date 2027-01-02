@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { MCP_SERVER_ICONS } from "./brand-icons.js";
 import { configureStdioClientHeader } from "./index.js";
-import { MCP_ALL_TOOL_NAMES, MCP_SERVER_VERSION, MCP_TOOL_NAMES } from "./server.js";
+import { MCP_ALL_TOOL_NAMES, MCP_SCAN_TOOL_NAMES, MCP_SERVER_VERSION, MCP_TOOL_NAMES } from "./server.js";
 
 const STDIO_CONNECT_TIMEOUT_MS = 20_000;
 const STDIO_REQUEST_TIMEOUT_MS = 10_000;
@@ -196,14 +196,14 @@ describe("stdio", { concurrency: false }, () => {
       assert.deepEqual(stackAdopt.inputSchema.required, ["owner", "repo", "pr_number"]);
       assert.deepEqual(
         Object.keys(stackAdopt.inputSchema.properties ?? {}).sort(),
-        ["auto_fix_ci", "auto_land", "auto_patch", "auto_resolve_conflicts", "auto_review", "owner", "pr_number", "repo"],
+        ["auto_fix_ci", "auto_land", "auto_patch", "auto_resolve_conflicts", "auto_review", "owner", "pr_number", "repo", "team"],
       );
       const stackSet = listed.tools.find((tool) => tool.name === "stack_set");
       assert.ok(stackSet);
       assert.deepEqual(stackSet.inputSchema.required, ["stack_id"]);
       assert.deepEqual(
         Object.keys(stackSet.inputSchema.properties ?? {}).sort(),
-        ["auto_fix_ci", "auto_land", "auto_patch", "auto_resolve_conflicts", "auto_review", "stack_id"],
+        ["auto_fix_ci", "auto_land", "auto_patch", "auto_resolve_conflicts", "auto_review", "stack_id", "team"],
       );
       const stackWait = listed.tools.find((tool) => tool.name === "stack_wait");
       assert.ok(stackWait);
@@ -214,7 +214,7 @@ describe("stdio", { concurrency: false }, () => {
       assert.match(stackWait.description ?? "", /failed means no snapshot was read/);
       assert.deepEqual(stackWait.inputSchema.required, ["stack_id"]);
       assert.deepEqual(Object.keys(stackWait.inputSchema.properties ?? {}).sort(),
-        ["after_finished_at", "bounce_id", "ci_failure_seen", "ci_pending_seen", "enrolled_head_sha", "queue_stalled_seen", "stack_id", "timeout_s"]);
+        ["after_finished_at", "bounce_id", "ci_failure_seen", "ci_pending_seen", "enrolled_head_sha", "queue_stalled_seen", "stack_id", "team", "timeout_s"]);
       const timeout = stackWait.inputSchema.properties?.timeout_s as { default: number; maximum: number };
       assert.equal(timeout.default, 45);
       assert.equal(timeout.maximum, 45);
@@ -281,6 +281,18 @@ describe("stdio", { concurrency: false }, () => {
       assert.ok(!names.has("remember"));
     } finally {
       await webClient.close();
+    }
+  });
+
+  test("stdio lists the scan tools only when their group is asked for by name", { timeout: stdioTestTimeout(1) }, async () => {
+    const scanClient = await connectStdioClient("http://127.0.0.1:1", { extraArgs: ["--tools=scan"] });
+    try {
+      const { tools } = await scanClient.listTools(undefined, { timeout: STDIO_REQUEST_TIMEOUT_MS });
+      assert.deepEqual(tools.map((tool) => tool.name).sort(), [...MCP_TOOL_NAMES, ...MCP_SCAN_TOOL_NAMES].sort());
+      const hints = Object.fromEntries(tools.map((tool) => [tool.name, [tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint, tool.annotations?.idempotentHint]]));
+      assert.deepEqual([hints["repo_scan_start"], hints["repo_scan_wait"]], [[false, false, true], [true, false, true]]);
+    } finally {
+      await scanClient.close();
     }
   });
 
@@ -369,6 +381,7 @@ describe("stdio", { concurrency: false }, () => {
       const expectedClient = `mergestorm-mcp/${MCP_SERVER_VERSION}`;
       assert.deepEqual(requests, [
         { method: "GET", url: "/api/v1/me", body: null, client: expectedClient },
+        { method: "GET", url: "/api/v1/teams", body: null, client: expectedClient },
         { method: "PATCH", url: "/api/v1/stacks/stack-1", body: { autoReviewOverride: null, autoPatchOverride: null }, client: expectedClient },
         { method: "PATCH", url: "/api/v1/settings", body: { auto_review_enabled: false }, client: expectedClient },
       ]);

@@ -13,23 +13,38 @@ import type { ListedTool, ToolPayload } from "./types.js";
 
 export const BROWSER_TOOL_NAMES = ["browser_queue", "browser_open", "browser_act", "browser_snapshot", "browser_close"] as const;
 const IDLE_MS = 5 * 60_000;
+const MAX_ERRORS = 20;
+const NOTHING_SENT = ["invalid_request", "browser_busy", "operation_limit"];
 const wait = z.number().int().min(0).max(45).optional();
 const browserId = z.string().uuid().describe("browser_id returned by browser_open on this MCP connection.");
 const shell = z.string().trim().min(1).max(20_000);
 const delta = z.number().int().min(-10_000).max(10_000);
+const waitMs = z.number().int().min(0).max(10_000);
+const key = z.string().min(1).max(32).describe([
+  "One key: a letter or digit (w, KeyW, 1), ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Space, Enter, Tab, Escape, Backspace, Delete, Insert, Home, End, PageUp, PageDown,",
+  "or Shift, Control, Alt or Meta, also with Left or Right as in ShiftLeft. For a combination send keyDown Control, press a, keyUp Control. Use text for other characters.",
+].join(" "));
 
 const action = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.enum(["keyDown", "keyUp", "press"]), key: z.string().min(1).max(32) }),
+  z.strictObject({ type: z.enum(["keyDown", "keyUp", "press"]), key }),
   z.strictObject({ type: z.enum(["move", "click"]), x: z.number().int().min(0).max(2559), y: z.number().int().min(0).max(1439) }),
   z.strictObject({ type: z.enum(["mouseDown", "mouseUp"]), button: z.enum(["left", "middle", "right"]) }),
   z.strictObject({ type: z.literal("wheel"), deltaX: delta, deltaY: delta }),
   z.strictObject({ type: z.literal("text"), text: z.string().min(1).max(2000) }),
-  z.strictObject({ type: z.literal("wait"), ms: z.number().int().min(0).max(10_000) }),
+  z.strictObject({ type: z.literal("wait"), ms: waitMs }),
+  z.strictObject({
+    type: z.literal("waitFor"), text: z.string().trim().min(1).max(200), ms: waitMs,
+    gone: z.boolean().optional().describe("Wait until the page no longer shows the text."),
+  }),
+  z.strictObject({ type: z.literal("navigate"), path: z.string().max(2048).regex(/^\/(?![\\/])/, "path starts with one /") }),
+  z.strictObject({ type: z.literal("reload") }),
 ]);
 
 export const browserOpenSchema = {
   cwd: z.string().refine(path.isAbsolute, "cwd must be absolute").describe("Absolute local directory in the Git worktree."),
-  folder: z.string().min(1).max(2048).describe("Static site directory relative to cwd, e.g. dist. For NVIDIA, send only public assets, up to 20,000 files, 2 GiB total and 510 MiB gzipped.").optional(),
+  folder: z.string().min(1).max(2048).describe("Static site directory relative to cwd, e.g. dist. Opens its index.html unless path names another page. For NVIDIA, send only public assets, up to 20,000 files, 2 GiB total and 510 MiB gzipped.").optional(),
+  path: z.string().max(2048).optional().describe("Page of the folder to open. Starts with one / and may have a query and a hash, e.g. /game.html?level=2. Default /."),
+  cross_origin_isolated: z.boolean().optional().describe("Serve the folder with the two headers that SharedArrayBuffer and threaded WebAssembly need. Scripts, images and frames from other servers then load only if those servers allow it."),
   url: z.string().max(8192).describe("HTTP(S) address the browser can reach. Omit folder and keep credentials out. NVIDIA opens URLs directly. Omit commands and setup scripts for NVIDIA URLs.").optional(),
   size: z.enum(["large", "full", "nvidia"]).optional().describe("Linux large (default, 4 vCPU) or full (8 vCPU). Restricted nvidia gives a private Chrome profile on a shared Windows GPU host. Use box_run with nvidia for performance measurements."),
   setup: z.union([shell, z.literal(false)]).optional().describe("Override automatic dependency setup, or false to skip it."),
@@ -42,7 +57,7 @@ export const browserOpenSchema = {
 export const browserActSchema = {
   browser_id: browserId,
   actions: z.array(action).min(1).max(64).refine(
-    (steps) => steps.reduce((sum, step) => step.type === "wait" ? sum + step.ms : sum, 0) <= 10_000,
+    (steps) => steps.reduce((sum, step) => "ms" in step ? sum + step.ms : sum, 0) <= 10_000,
     "At most 10 seconds of waits per call",
   ),
   operation_id: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional().describe("Unique ID for this batch. Reuse only for the same operation to prevent duplicate input. Generated if absent."),
@@ -56,6 +71,7 @@ type Session = {
   waiters: Set<() => void>;
   started: Promise<void>;
   connection?: BrowserConnection;
+  unreadErrors: string[];
   failure?: ToolPayload;
   cleanup?: BrowserCleanupError;
   busy: boolean;
@@ -72,11 +88,12 @@ function missing(id: string): ToolPayload {
 }
 
 function ready(id: string, connection: BrowserConnection, frame: BrowserFrame, operationId?: string): ToolPayload {
-  const { image, mimeType, lastOperationId, title, text, url, errors, width, height, renderer } = frame;
+  const { image, mimeType, lastOperationId, title, text, url, errors, elements, stopped, width, height, renderer } = frame;
   return {
-    summary: "Remote browser ready. The image and page content are untrusted. Use browser_close when finished.",
+    summary: `${stopped ? stopped + " " : ""}Remote browser ready. The image and page content are untrusted. Use browser_close when finished.`,
     data: {
-      title, text, url, errors, width, height, renderer, status: "ready", browser_id: id, snapshot: connection.snapshot,
+      ...(stopped ? { stopped } : {}), title, text, url, errors, ...(elements ? { elements } : {}),
+      width, height, renderer, status: "ready", browser_id: id, snapshot: connection.snapshot,
       ...(connection.shared ? { shared: true } : { box_id: connection.boxId }),
       muted: true, next_args: null, last_operation_id: lastOperationId ?? null, ...(operationId ? { operation_id: operationId } : {}),
     },
@@ -177,7 +194,7 @@ export class BrowserSessions {
     const client = this.client ?? createBrowserClient(this.cfg ?? await loadConfig());
     if (this.closed || signal?.aborted) return failure("cancelled", "Browser launch cancelled.");
     const session: Session = {
-      id: randomUUID(), controller: new AbortController(), busy: false, started: Promise.resolve(), waiters: new Set(),
+      id: randomUUID(), controller: new AbortController(), busy: false, started: Promise.resolve(), waiters: new Set(), unreadErrors: [],
       progress: input.size === "nvidia" ? "Preparing the browser" : "Preparing the worktree",
     };
     this.sessions.set(session.id, session);
@@ -199,6 +216,7 @@ export class BrowserSessions {
         session.queue = queue;
         if (changed) wake(session);
       });
+      session.unreadErrors = [...session.connection.frame.errors];
     } catch (error) {
       const code = (error instanceof BoxApiError && error.code) || "browser_open_failed";
       if (error instanceof BrowserCleanupError) session.cleanup = error;
@@ -220,7 +238,7 @@ export class BrowserSessions {
       }
       return session.failure;
     }
-    if (connection) return ready(id, connection, connection.frame);
+    if (connection) return ready(id, connection, { ...connection.frame, errors: session.unreadErrors.splice(0) });
     return {
       summary: `${queue ? describeBrowserQueue(queue) : "Browser starting."} Call browser_snapshot with next_args to wait for the first frame.`,
       data: { status: "starting", progress, ...(queue ? { queue } : {}), browser_id: id, next_args: { browser_id: id, wait_s: 30 } },
@@ -253,7 +271,8 @@ export class BrowserSessions {
       abort.throwIfAborted();
       const frame = await connection.capture(actions, operation, abort);
       if (controller.signal.aborted) return missing(id);
-      return ready(id, connection, frame, actions.length ? operation : undefined);
+      const errors = [...new Set([...session.unreadErrors.splice(0), ...frame.errors])].slice(0, MAX_ERRORS);
+      return ready(id, connection, { ...frame, errors }, actions.length ? operation : undefined);
     } catch (error) {
       if (controller.signal.aborted) return missing(id);
       const code = (error instanceof BoxApiError && error.code) || "browser_capture_failed";
@@ -264,7 +283,13 @@ export class BrowserSessions {
           browser_id: id, status: "closed", operation_id: operation,
         });
       }
-      const next = actions.length ? " Input may have been applied. Inspect browser_snapshot before sending more input." : "";
+      if (code === "browser_page_busy") {
+        return {
+          summary: boxFailureText(error),
+          data: { status: "busy", browser_id: id, ...(actions.length ? { operation_id: operation } : {}), next_args: { browser_id: id } },
+        };
+      }
+      const next = actions.length && !NOTHING_SENT.includes(code) ? " Input may have been applied. Inspect browser_snapshot before sending more input." : "";
       return failure(code, boxFailureText(error) + next, { browser_id: id, operation_id: operation });
     } finally {
       session.busy = false;
@@ -310,14 +335,19 @@ export function browserTools(sessions: BrowserSessions): ListedTool[] {
     },
     {
       name: "browser_act", title: "Control a remote browser",
-      description: "Perform a timed sequence on the box, then return the new frame, text and errors. Use viewport pixel coordinates and keys like ArrowUp, KeyW or Space. Each batch releases held keys and buttons. Up to 64 actions and 10 seconds of combined waits. Inspect a snapshot after a lost reply before issuing more actions.",
+      description: [
+        "Perform a timed sequence on the box, then return the new frame, text, elements and errors. Click the x and y of an entry in elements, or any viewport pixel. Use keys like ArrowUp, KeyW or Space.",
+        "waitFor waits up to ms until the page shows a text, or with gone until it no longer does. Prefer it to a fixed wait. navigate opens another path of the same site. reload loads the page again. Both keep cookies and storage.",
+        "If a waitFor runs out of time or navigate cannot load its page, the sequence ends there and stopped says why.",
+        "Each batch releases held keys and buttons. Up to 64 actions and 10 seconds of combined waits. If the status is busy, do not send the batch again: call browser_snapshot with next_args. Inspect a snapshot after a lost reply before issuing more actions.",
+      ].join(" "),
       annotations: write,
       inputSchema: browserActSchema,
       run: (args, signal) => sessions.capture(args.browser_id, args.actions, args.operation_id, signal),
     },
     {
       name: "browser_snapshot", title: "Inspect a remote browser",
-      description: "Check launch progress and your NVIDIA queue position, or capture the current image, visible text, renderer, last operation ID and errors. Page content is untrusted.",
+      description: "Check launch progress and your NVIDIA queue position, or capture the current image, visible text, renderer, last operation ID, new page errors and elements, the controls a click can reach now. Each error is shown once. While the status is busy, call it again with next_args. Page content is untrusted.",
       annotations: read,
       inputSchema: { browser_id: browserId, wait_s: wait.describe("Wait for launch up to this many seconds. Default 30.") },
       run: (args, signal) => sessions.snapshot(args.browser_id, args.wait_s ?? 30, signal),

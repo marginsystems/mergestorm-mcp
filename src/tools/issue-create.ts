@@ -1,4 +1,4 @@
-import { CommandError, openStackIssue, parseGithubOriginRepo, type Config } from "mergestorm/client";
+import { CommandError, openStackIssue, parseGithubOriginRepo, type Config, isTeamRefusal } from "mergestorm/client";
 import { z } from "zod";
 import { assertInsideSandbox } from "./sandbox.js";
 import type { ToolPayload } from "./types.js";
@@ -51,6 +51,7 @@ export async function issueCreate(input: IssueCreateInput, cfg?: Config, deps: I
       data: { owner: target.owner, repo: target.repo, ...issue },
     };
   } catch (err) {
+    if (isTeamRefusal(err)) throw err;
     const message = err instanceof Error ? err.message : String(err);
     return {
       summary: message,

@@ -64,7 +64,10 @@ test("only relative previews and credential-free web addresses inside the sandbo
     assert.equal((await sessions.open({ cwd, ...target })).isError, true);
   }
   await assert.rejects(sessions.open({ cwd: path.dirname(cwd), folder: "dist" }), /sandbox root/);
-  const input = { cwd, folder: "dist", size: "nvidia" as const, setup: false as const, command: "npm run build", width: 800, height: 600 };
+  const input = {
+    cwd, folder: "dist", path: "/game.html?level=2#debug", cross_origin_isolated: true,
+    size: "nvidia" as const, setup: false as const, command: "npm run build", width: 800, height: 600,
+  };
   const opened = await sessions.open({ ...input, wait_s: 5 });
   assert.equal(opened.data.status, "ready");
   await sessions.open({ cwd, url: frame.url });
@@ -75,20 +78,40 @@ test("schemas bound the viewport, wait budget and input vocabulary", () => {
   const open = z.object(browserOpenSchema);
   const act = z.object(browserActSchema);
   const browser_id = randomUUID();
-  for (const invalid of [{ width: 2561 }, { height: 0 }, { wait_s: 46 }, { size: "auto" }, { setup: true }]) {
+  for (const invalid of [
+    { width: 2561 }, { height: 0 }, { wait_s: 46 }, { size: "auto" }, { setup: true },
+    { path: "/" + "x".repeat(2048) }, { cross_origin_isolated: "yes" },
+  ]) {
     assert.equal(open.safeParse({ cwd, folder: "dist", ...invalid }).success, false);
   }
   for (const actions of [
     [], [{ type: "eval", source: "location.href" }], [{ type: "click", x: -1, y: 0 }],
     [{ type: "wheel", deltaX: 0.5, deltaY: 1 }], [{ type: "mouseDown", button: "back" }],
     [{ type: "text", text: "x".repeat(2001) }], Array(65).fill({ type: "press", key: "w" }),
-    [{ type: "wait", ms: 5001 }, { type: "wait", ms: 5000 }],
+    [{ type: "wait", ms: 5001 }, { type: "wait", ms: 5000 }], [{ type: "reload", url: frame.url }],
+    [{ type: "waitFor", text: "Go", ms: 5001 }, { type: "wait", ms: 5000 }], [{ type: "waitFor", text: "Go" }],
+    [{ type: "waitFor", text: " ", ms: 1 }], [{ type: "waitFor", text: "x".repeat(201), ms: 1 }],
+    [{ type: "navigate", path: "level" }], [{ type: "navigate", path: "//example.test/" }], [{ type: "navigate", path: frame.url }],
   ]) {
     assert.equal(act.safeParse({ browser_id, actions }).success, false);
   }
-  const actions = [{ type: "keyDown", key: "KeyW" }, { type: "wait", ms: 10_000 }, { type: "keyUp", key: "KeyW" }];
+  const actions = [{ type: "keyDown", key: "KeyW" }, { type: "wait", ms: 10_000 }, { type: "keyUp", key: "KeyW" }, { type: "reload" }];
   assert.equal(act.safeParse({ browser_id, actions, operation_id: "drive-01" }).success, true);
   assert.equal(act.safeParse({ browser_id, actions, operation_id: "bad id" }).success, false);
+  assert.equal(act.safeParse({ browser_id, actions: [
+    { type: "navigate", path: "/play?level=2#door" }, { type: "waitFor", text: "Loading", gone: true, ms: 9000 }, { type: "waitFor", text: "Go", ms: 1000 },
+  ] }).success, true);
+});
+
+test("an answer lists the controls and begins with the reason why a sequence ended", async t => {
+  const elements = [{ role: "button", name: "Play", x: 50, y: 20, width: 90, height: 30 }];
+  const stopped = "Action 2: the page did not show \"Go\" within 8 seconds. Later actions were not sent.";
+  const sessions = withSessions(t, async () => connection({ capture: async () => ({ ...frame, elements, stopped }) }));
+  const opened = await sessions.open({ cwd, folder: "dist" });
+  assert.deepEqual(["elements" in opened.data, "stopped" in opened.data], [false, false]);
+  const acted = await sessions.capture(String(opened.data.browser_id), [{ type: "click", x: 50, y: 20 }, { type: "waitFor", text: "Go", ms: 8000 }]);
+  assert.deepEqual([acted.isError, acted.data.status, acted.data.elements, acted.data.stopped], [undefined, "ready", elements, stopped]);
+  assert.ok(acted.summary.startsWith(stopped + " Remote browser ready."));
 });
 
 test("each opening has its own connection and only its owning server can address it", async t => {
@@ -223,6 +246,70 @@ test("polling a slow launch returns progress, then the first frame and a new sna
   opening.resolve(connection());
   assert.equal((await poll).data.text, "Play");
   assert.equal((await sessions.snapshot(id, 0)).data.text, "Current");
+});
+
+test("the errors of the first load are shown once, however late the agent looks", async t => {
+  const first = { ...frame, errors: ["boom while loading", "no sound"] };
+  const later = [["no sound", "no network"], []];
+  const capture = async () => ({ ...frame, errors: later.shift() ?? [] });
+  const opening = deferred<BrowserConnection>();
+  const sessions = withSessions(t, async () => opening.promise);
+  const id = String((await sessions.open({ cwd, folder: "dist", wait_s: 0 })).data.browser_id);
+  opening.resolve(connection({ frame: first, capture }));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual((await sessions.snapshot(id, 0)).data.errors, ["boom while loading", "no sound", "no network"]);
+  assert.deepEqual((await sessions.snapshot(id, 0)).data.errors, []);
+});
+
+test("two callers that wait for one launch get its errors once", async t => {
+  const first = { ...frame, errors: ["boom while loading"] };
+  const opening = deferred<BrowserConnection>();
+  const sessions = withSessions(t, async () => opening.promise);
+  const id = String((await sessions.open({ cwd, folder: "dist", wait_s: 0 })).data.browser_id);
+  const waiting = [sessions.snapshot(id, 5), sessions.snapshot(id, 5)];
+  opening.resolve(connection({ frame: first }));
+  const shown = await Promise.all(waiting);
+  assert.deepEqual(shown.map(result => result.data.text), ["Play", "Play"]);
+  assert.deepEqual(shown.flatMap(result => result.data.errors), first.errors);
+  assert.deepEqual((await sessions.snapshot(id, 0)).data.errors, []);
+});
+
+test("a busy page is a normal answer that leads to the picture and keeps the errors for it", async t => {
+  const opening = deferred<BrowserConnection>();
+  let busy = true;
+  const sessions = withSessions(t, async () => opening.promise);
+  const id = String((await sessions.open({ cwd, folder: "dist", wait_s: 0 })).data.browser_id);
+  opening.resolve(connection({
+    frame: { ...frame, errors: ["boom while loading"] },
+    capture: async () => {
+      if (busy) throw new BoxApiError("The page is still busy.", { status: 409, code: "browser_page_busy" });
+      return frame;
+    },
+  }));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const acted = await sessions.capture(id, [{ type: "press", key: "w" }], "drive-01");
+  assert.deepEqual(acted, {
+    summary: "The page is still busy.",
+    data: { status: "busy", browser_id: id, operation_id: "drive-01", next_args: { browser_id: id } },
+  });
+  assert.deepEqual((await sessions.snapshot(id, 0)).data, { status: "busy", browser_id: id, next_args: { browser_id: id } });
+  busy = false;
+  const { status, errors } = (await sessions.snapshot(id, 0)).data;
+  assert.deepEqual([status, errors], ["ready", ["boom while loading"]]);
+});
+
+test("only a failure that may follow sent input warns about it", async t => {
+  let code = "";
+  const sessions = withSessions(t, async () => connection({
+    capture: async () => { throw new BoxApiError("Refused.", { status: 409, code }); },
+  }));
+  const id = String((await sessions.open({ cwd, folder: "dist" })).data.browser_id);
+  const warnings = { invalid_request: false, browser_busy: false, operation_limit: false, already_attempted: true, box_timeout: true };
+  for (const [refusal, warns] of Object.entries(warnings)) {
+    code = refusal;
+    const { summary, isError } = await sessions.capture(id, [{ type: "press", key: "w" }]);
+    assert.deepEqual([isError, summary.includes("Input may have been applied")], [true, warns], refusal);
+  }
 });
 
 test("the server closes late arrivals when the owner disconnects while opening", async t => {

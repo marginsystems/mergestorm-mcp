@@ -13,6 +13,7 @@ import {
   type ResumeSeamResult,
   type StackDto,
   type SyncStackResult,
+  isTeamRefusal,
 } from "mergestorm/client";
 import { withWatchText } from "./stack-wait.js";
 import type { ToolPayload } from "./types.js";
@@ -333,6 +334,7 @@ export async function stackRecover(
       },
     };
   } catch (err) {
+    if (isTeamRefusal(err)) throw err;
     if (err instanceof CommandError && err.code === "stack_not_found") {
       const watch = stackWatchObligation({ stackId, terminal: "not_found" });
       return errorPayload(

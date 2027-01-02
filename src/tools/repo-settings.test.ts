@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { z } from "zod";
 import { CommandError, repoNotConnectedMessage } from "mergestorm/client";
-import { repoSettingsGet, repoSettingsPatchFromArgs, repoSettingsSet } from "./repo-settings.js";
+import { repoSettingsGet, repoSettingsPatchFromArgs, repoSettingsSet, repoSettingsSetSchema } from "./repo-settings.js";
 
 const cfg = {
   apiBase: "https://api.example.test",
@@ -25,10 +26,12 @@ const ENTRY = {
   merge_queue_merge_commits: null,
   issue_review_enabled: null,
   issue_auto_review_enabled: null,
+  comment_requests_from_writers: null,
+  vortex_review_language: null,
 };
 
 const MQ_INHERIT =
-  "auto_land_ignored_bots inherit · merge_queue_batch inherit · merge_queue_overdrive inherit · merge_queue_stewardess inherit · merge_queue_merge_commits inherit · issue_review inherit · issue_auto_review inherit · merge_queue_batch_size inherit · merge_queue_lands_alone_paths inherit";
+  "auto_land_ignored_bots inherit · merge_queue_batch inherit · merge_queue_overdrive inherit · merge_queue_stewardess inherit · merge_queue_merge_commits inherit · issue_review inherit · issue_auto_review inherit · comment_requests_from_writers inherit · merge_queue_batch_size inherit · merge_queue_lands_alone_paths inherit · review_language inherit";
 
 const originalFetch = globalThis.fetch;
 
@@ -69,7 +72,7 @@ test("repo_settings_set PATCHes the merge queue overrides and prints their value
   ]);
   assert.equal(
     result.summary,
-    "acme/app: auto_patch off · auto_review inherit · auto_land on · auto_land_ignored_bots inherit · merge_queue_batch on · merge_queue_overdrive inherit · merge_queue_stewardess inherit · merge_queue_merge_commits inherit · issue_review inherit · issue_auto_review inherit · merge_queue_batch_size 6 · merge_queue_lands_alone_paths db/migrate/**,**/*.sql",
+    "acme/app: auto_patch off · auto_review inherit · auto_land on · auto_land_ignored_bots inherit · merge_queue_batch on · merge_queue_overdrive inherit · merge_queue_stewardess inherit · merge_queue_merge_commits inherit · issue_review inherit · issue_auto_review inherit · comment_requests_from_writers inherit · merge_queue_batch_size 6 · merge_queue_lands_alone_paths db/migrate/**,**/*.sql · review_language inherit",
   );
   assert.throws(() => repoSettingsPatchFromArgs({ merge_queue_batch_size: 2.5 }), /merge_queue_batch_size takes a whole number or null/);
   assert.throws(() => repoSettingsPatchFromArgs({ merge_queue_lands_alone_paths: "db" }), /merge_queue_lands_alone_paths takes a list of path patterns or null/);
@@ -78,7 +81,7 @@ test("repo_settings_set PATCHes the merge queue overrides and prints their value
 
 test("repo_settings_set refuses a missing repository, no switches and a value that is not true, false or null", async () => {
   await assert.rejects(() => repoSettingsSet({ auto_patch: false }, cfg), /repo takes <owner>\/<repo>/);
-  assert.throws(() => repoSettingsPatchFromArgs({}), /At least one of auto_patch, auto_review, auto_land, auto_land_ignored_bots, merge_queue_batch, merge_queue_batch_size, merge_queue_lands_alone_paths, merge_queue_overdrive, merge_queue_stewardess, merge_queue_merge_commits, issue_review, issue_auto_review is required/);
+  assert.throws(() => repoSettingsPatchFromArgs({}), /At least one of auto_patch, auto_review, auto_land, auto_land_ignored_bots, merge_queue_batch, merge_queue_batch_size, merge_queue_lands_alone_paths, merge_queue_overdrive, merge_queue_stewardess, merge_queue_merge_commits, issue_review, issue_auto_review, comment_requests_from_writers, review_language is required/);
   assert.throws(() => repoSettingsPatchFromArgs({ auto_patch: "off" }), /auto_patch takes true, false, or null/);
 });
 
@@ -171,6 +174,31 @@ test("repo_settings_set sets or clears a repository's Vortex issue reviews", asy
   assert.deepEqual(repoSettingsPatchFromArgs({ issue_review: false }), { issue_review_enabled: false });
   assert.deepEqual(repoSettingsPatchFromArgs({ issue_auto_review: false }), { issue_auto_review_enabled: false });
   assert.deepEqual(repoSettingsPatchFromArgs({ issue_auto_review: null }), { issue_auto_review_enabled: null });
+  assert.deepEqual(repoSettingsPatchFromArgs({ comment_requests_from_writers: false }), { comment_requests_from_writers: false });
   assert.throws(() => repoSettingsPatchFromArgs({ issue_review: "on" }), /issue_review takes true, false, or null/);
   assert.deepEqual(seen, [{ issue_review_enabled: true }]);
+});
+
+test("repo_settings_set sets or clears a repository's review language", async () => {
+  const seen: unknown[] = [];
+  globalThis.fetch = async (_input, init) => {
+    seen.push(JSON.parse(String(init?.body)));
+    return Response.json({ ...ENTRY, vortex_review_language: "pt-BR" });
+  };
+  const result = await repoSettingsSet({ repo: "acme/app", review_language: "pt-BR" }, cfg);
+  assert.match(result.summary, / · review_language pt-BR$/);
+  assert.equal(result.data.vortex_review_language, "pt-BR");
+  assert.deepEqual(repoSettingsPatchFromArgs({ review_language: null }), { vortex_review_language: null });
+  for (const value of ["xx", "pt-br", "", true]) {
+    assert.throws(() => repoSettingsPatchFromArgs({ review_language: value }), /review_language takes a supported language code or null/);
+  }
+  assert.deepEqual(seen, [{ vortex_review_language: "pt-BR" }]);
+});
+
+test("the repo_settings_set schema takes a supported review language or null", () => {
+  const schema = z.object(repoSettingsSetSchema);
+  const accepts = (value: unknown) => schema.safeParse({ repo: "acme/app", review_language: value }).success;
+  for (const value of ["en", "ja", "zh-Hant", null]) assert.equal(accepts(value), true, String(value));
+  for (const value of ["xx", "JA", "", false]) assert.equal(accepts(value), false, String(value));
+  assert.match(repoSettingsSetSchema.review_language.description ?? "", /Vortex review comments, summaries and suggested fixes on GitHub.*Code stays unchanged.*default en.*extra credits/);
 });

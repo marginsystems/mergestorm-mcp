@@ -27,6 +27,7 @@ describe("handlers", { concurrency: false }, () => {
     ignored_bot_logins: ["renovate"],
     vortex_bot_skip_check: "none",
     vortex_findings_check: "neutral",
+    vortex_review_language: "en",
     cyclone_patch_failure_check: "failure",
     auto_review_enabled: true,
     auto_patch_enabled: false,
@@ -37,6 +38,8 @@ describe("handlers", { concurrency: false }, () => {
     review_unit_land_prs_enabled: false,
     cyclone_skip_ci_enabled: true,
     cyclone_patch_unverified_languages: false,
+    cyclone_patch_human_reviews: false,
+    comment_requests_from_writers: true,
     vortex_seam_specialist_enabled: true,
     vortex_governance_specialist_enabled: false,
     vortex_swarm_mode: "off",
@@ -83,6 +86,14 @@ describe("handlers", { concurrency: false }, () => {
         body: { cyclone_patch_unverified_languages: true },
       },
       {
+        input: { cyclone_patch_human_reviews: true },
+        body: { cyclone_patch_human_reviews: true },
+      },
+      {
+        input: { comment_requests_from_writers: false },
+        body: { comment_requests_from_writers: false },
+      },
+      {
         input: { auto_land_default: true },
         body: { auto_land_default: true },
       },
@@ -101,6 +112,10 @@ describe("handlers", { concurrency: false }, () => {
       {
         input: { vortex_swarm_max_enabled: true },
         body: { vortex_swarm_max_enabled: true },
+      },
+      {
+        input: { vortex_swarm_trials_enabled: false },
+        body: { vortex_swarm_trials_enabled: false },
       },
     ];
 
@@ -157,6 +172,7 @@ describe("handlers", { concurrency: false }, () => {
 
   for (const patch of [
     { vortex_findings_check: "failure" },
+    { vortex_review_language: "pt-BR" },
     { ignored_bot_logins: ["renovate"] },
   ]) {
     test(`settings_set PATCHes ${JSON.stringify(patch)}`, async () => {
@@ -172,7 +188,7 @@ describe("handlers", { concurrency: false }, () => {
   }
 
   test("settings_set rejects wrong list and enum types", async () => {
-    for (const patch of [{ ignored_bot_logins: "renovate" }, { ignored_bot_logins: [4] }, { vortex_findings_check: "none" }, { vortex_bot_skip_check: true }]) {
+    for (const patch of [{ ignored_bot_logins: "renovate" }, { ignored_bot_logins: [4] }, { vortex_findings_check: "none" }, { vortex_bot_skip_check: true }, { vortex_review_language: "xx" }, { vortex_review_language: null }]) {
       await assert.rejects(() => settingsSet(patch, cfg), (e: unknown) => e instanceof CommandError && e.code === "usage");
     }
   });

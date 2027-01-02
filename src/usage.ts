@@ -30,14 +30,14 @@ export function mcpOutcome(error: boolean, code?: unknown): McpOutcome {
   return "error";
 }
 
-type ToolResult = { isError?: boolean; structuredContent?: Record<string, unknown> };
+type MeasuredResult = { isError?: boolean; structuredContent?: Record<string, unknown> };
 
-export async function measureStdioTool(
+export async function measureStdioTool<T extends MeasuredResult>(
   tool: string,
   client: string | undefined,
-  run: () => Promise<ToolResult>,
+  run: () => Promise<T>,
   config?: Config,
-): Promise<ToolResult> {
+): Promise<T> {
   const started = performance.now();
   const invocationId = randomUUID();
   const account = config ? Promise.resolve(config) : loadConfig().catch(() => null);

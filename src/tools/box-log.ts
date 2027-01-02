@@ -1,11 +1,12 @@
-import type { WriteStream } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
+import { Writable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 
 const NEWLINE = 0x0a;
 const LINE_SEARCH_BYTES = 2_000;
 
 export type LogPart = { text: string; from: number; to: number; total: number };
+export type MissingOutput = { bytes: number; reason: string };
 
 function isUtf8Continuation(byte: number | undefined): boolean {
   return byte !== undefined && (byte & 0xc0) === 0x80;
@@ -28,19 +29,28 @@ function endOfLastLine(data: Buffer): number {
 }
 
 export class BoxLog {
+  readonly sink = new Writable({
+    write: (output: Buffer, _encoding, done) => void this.save(output).then(() => done()),
+  });
+  private saved = 0;
+  private gap = 0;
+  private lost: MissingOutput | null = null;
+
   private constructor(
     readonly file: string,
     private readonly handle: FileHandle,
-    readonly sink: WriteStream,
   ) {}
 
   static async create(file: string): Promise<BoxLog> {
-    const handle = await open(file, "wx+", 0o600);
-    return new BoxLog(file, handle, handle.createWriteStream({ autoClose: false }));
+    return new BoxLog(file, await open(file, "wx+", 0o600));
   }
 
   get total(): number {
-    return this.sink.bytesWritten;
+    return this.saved;
+  }
+
+  get missing(): MissingOutput | null {
+    return this.lost;
   }
 
   async readFrom(offset: number, maxBytes: number): Promise<LogPart> {
@@ -61,6 +71,27 @@ export class BoxLog {
 
   async close(): Promise<void> {
     await this.handle.close();
+  }
+
+  private async save(output: Buffer): Promise<void> {
+    const data = this.gap ? Buffer.concat([Buffer.from(`\n[mergestorm: ${this.gap} bytes of output are missing here]\n`), output]) : output;
+    try {
+      await this.write(data, this.saved);
+      this.saved += data.length;
+      this.gap = 0;
+    } catch (error) {
+      this.gap += output.length;
+      this.lost = { bytes: (this.lost?.bytes ?? 0) + output.length, reason: error instanceof Error ? error.message : String(error) };
+      await this.handle.truncate(this.saved).catch(() => {});
+    }
+  }
+
+  private async write(data: Buffer, position: number): Promise<void> {
+    for (let done = 0; done < data.length; ) {
+      const { bytesWritten } = await this.handle.write(data, done, data.length - done, position + done);
+      if (bytesWritten === 0) throw new Error("nothing was written");
+      done += bytesWritten;
+    }
   }
 
   private part(data: Buffer, from: number, total: number): LogPart {
